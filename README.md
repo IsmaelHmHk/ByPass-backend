@@ -1,91 +1,295 @@
 # ByPass Backend
 
-Backend de **ByPass**, la app para moverse por la Comunidad de Madrid con todos los transportes en un solo sitio:
+Backend de **ByPass**, la app para moverse por la Comunidad de Madrid con todos los transportes en un solo sitio.
 
-- **"Quiero ir de aquí a aquí"**: rutas combinando Cercanías, Metro, Metro Ligero, EMT e interurbanos, con tiempo real cuando existe y con el **modo ByPass**, que esquiva las líneas con incidencias.
-- **Paneles de llegadas tipo Adif** para cualquier parada: minutos que faltan, por línea y destino, indicando siempre si el dato es en vivo, programado o estimado por frecuencia.
-- **Avisos por línea**: incidencias oficiales (GTFS-RT de Renfe) y reportes de la comunidad. Es la base del futuro chat por línea.
+| Qué quiere el usuario | Qué le da ByPass | Ruta |
+|---|---|---|
+| "Quiero ir de aquí a aquí" | Rutas que combinan Cercanías, Metro, Metro Ligero, EMT e interurbanos, con tiempo real y **modo ByPass** (esquiva las líneas con problemas) | `GET /api/v1/viajes` |
+| "¿Cuánto le queda a mi tren o bus?" | Panel de llegadas **tipo Adif** para cualquier parada, con los minutos por línea y destino | `GET /api/v1/paradas/{id}/llegadas` |
+| "¿Qué pasa en la C4 o en la L5?" | Avisos oficiales y de la comunidad por línea | `GET /api/v1/avisos` |
+| "¿Qué hay cerca?" / "Busca Gaspar" | Paradas cercanas y buscador de paradas y líneas | `/paradas/cercanas`, `/buscar` |
 
-El análisis completo y el plan están en [`docs/ANALISIS_Y_PLAN_BASE.md`](docs/ANALISIS_Y_PLAN_BASE.md).
+El análisis y el plan completos están en [`docs/ANALISIS_Y_PLAN_BASE.md`](docs/ANALISIS_Y_PLAN_BASE.md).
+
+---
+
+## Estado actual
+
+**Funciona**
+- Paneles de llegadas, buscador, paradas cercanas, fichas de parada y de línea, para todo operador cuyo GTFS esté importado.
+- Planificador de rutas con transbordos a pie, tiempo real de Renfe y modo ByPass.
+- Tiempo real de **Renfe Cercanías**: retrasos y cancelaciones por tren y parada, y avisos oficiales.
+- Reportes de incidencias de la comunidad, con votos, que afectan a paneles y rutas.
+- Cuentas de usuario (anónima, registro y login) con JWT, y el termómetro de ocupación de vagones.
+
+**Todavía no**
+- Tiempo real de **EMT** e **interurbanos**: no hay claves de API. Mientras tanto se muestra el horario programado y el hueco para conectarlos ya existe (ver [Tiempo real](#tiempo-real)).
+- Metro no publica tiempo real abierto: sus horas son estimaciones por frecuencia.
+- Chat por línea (fase 4).
+- Endurecer la seguridad antes de publicar (ver [Seguridad](#seguridad)).
+
+**Datos del dump (`bypass.dump`)**: incluye Renfe Cercanías y Metro de Madrid. El GTFS de Metro **caducó el 27/05/2026** y no tiene viajes de la L3; el de Renfe es anterior al tiempo real actual. Hay que reimportarlos (ver [Datos](#datos)).
+
+---
 
 ## Stack
 
-- Java 25 y Spring Boot 4 (Web, Security, Data JPA, Validation)
-- PostgreSQL 16 con migraciones **Flyway** (`src/main/resources/db/migration`)
-- Caffeine para cachés en memoria
-- GTFS estático y GTFS-Realtime (Protocol Buffers)
-- Planificador **RAPTOR** propio que trabaja sobre un horario en memoria (sin servicios externos)
+- **Java 25** y **Spring Boot 4** (Web, Security, Data JPA, Validation, Scheduling)
+- **PostgreSQL 16**, con el esquema gestionado por **Flyway**
+- **Caffeine** para cachés en memoria
+- **GTFS** (horarios oficiales) y **GTFS-Realtime** (Protocol Buffers)
+- Planificador **RAPTOR** propio, sin servicios externos
+- Swagger / OpenAPI con springdoc (opcional)
+
+---
 
 ## Arrancar en local
 
+Requisitos: Docker y JDK 25 (o solo Docker).
+
 ```bash
-# 1. Base de datos
+# 1. Base de datos (Postgres en el puerto 5434)
 docker compose up -d postgres
 
-# 2. (Opcional) Cargar los datos de prueba del dump
+# 2. (Opcional) Datos de prueba: Renfe + Metro
 pg_restore -h localhost -p 5434 -U bypass -d bypass_db --no-owner bypass.dump
 
-# 3. Backend (Flyway crea o actualiza el esquema al arrancar)
+# 3. Backend en http://localhost:8080
 SWAGGER_ENABLED=true ./mvnw spring-boot:run
 ```
 
-También puedes levantar todo en contenedores con `docker compose --profile app up --build`.
+Todo en contenedores: `docker compose --profile app up --build`.
 
-Swagger queda en `http://localhost:8080/swagger-ui.html` y el estado de los datos en `GET /api/v1/estado`.
+Al arrancar:
+1. Flyway crea el esquema o lo actualiza. Con una BD restaurada del dump, aplica solo la `V2`.
+2. Las paradas del mismo sitio se agrupan, si aún no lo estaban.
+3. El horario de hoy se carga en memoria, en segundo plano.
+4. Si `GTFSRT_ENABLED=true`, empieza a leer el tiempo real de Renfe.
 
-Variables útiles:
+Comprobaciones rápidas:
 
-| Variable | Por defecto | Para qué |
-|---|---|---|
-| `DB_URL` / `DB_USER` / `DB_PASS` | `localhost:5434`, `bypass` | Conexión a Postgres |
-| `GTFSRT_ENABLED` | `true` | Sincronización del tiempo real de Renfe |
-| `SWAGGER_ENABLED` | `false` | Documentación interactiva |
+```bash
+curl localhost:8080/api/v1/estado                    # vigencia de cada GTFS y tiempo real
+curl "localhost:8080/api/v1/buscar?q=sol"
+curl "localhost:8080/api/v1/paradas/madrid_renfe_18101/llegadas"
+curl "localhost:8080/api/v1/viajes?desde=40.2420,-3.7680&hasta=40.4350,-3.7190"   # Parla → Moncloa
+```
+
+Swagger: `http://localhost:8080/swagger-ui.html` (con `SWAGGER_ENABLED=true`).
+
+---
 
 ## Datos
 
-Los horarios salen de los GTFS oficiales. Para cargarlos o actualizarlos:
+### Fuentes
+
+| Operador | Prefijo de IDs | Horario (GTFS) | Tiempo real |
+|---|---|---|---|
+| Renfe Cercanías | `madrid_renfe_` | Público, se descarga solo | ✅ GTFS-RT público (`gtfsrt.renfe.com`) |
+| Metro de Madrid | `madrid_metro_` | Portal de datos abiertos del CRTM | ❌ No existe abierto (se estima por frecuencia) |
+| Metro Ligero | `madrid_ml_` | CRTM | ❌ |
+| EMT Madrid | `madrid_emt_` | CRTM | ⏳ EMT MobilityLabs (requiere clave) |
+| Interurbanos | `madrid_interurbanos_` | CRTM | ⏳ API del CRTM (requiere acceso) |
+| Urbanos de otros municipios | `madrid_urbanos_` | CRTM | ⏳ |
+
+### Importar o actualizar
 
 ```bash
-./scripts/importar-gtfs.sh
+./scripts/importar-gtfs.sh                         # Renfe (se descarga solo)
+METRO_ZIP=~/Descargas/metro.zip EMT_ZIP=~/Descargas/emt.zip ./scripts/importar-gtfs.sh
+BYPASS_URL=http://otro-servidor:8080 ./scripts/importar-gtfs.sh
 ```
 
-- **Renfe Cercanías**: se descarga solo (es público).
-- **Metro, Metro Ligero, EMT, interurbanos y urbanos**: se publican en el portal de datos abiertos del Consorcio (CRTM). Descarga cada ZIP y pásalo al script:
+Para cada operador, el script llama a los dos endpoints de admin: primero paradas y líneas, después horarios. Al terminar, el backend reagrupa las paradas y recarga el horario **sin reiniciarse**. Los operadores sin `*_URL` ni `*_ZIP` se saltan.
 
-  ```bash
-  METRO_ZIP=~/Descargas/google_transit_M4.zip EMT_ZIP=~/Descargas/google_transit_M6.zip ./scripts/importar-gtfs.sh
-  ```
+Para saber si un GTFS ha caducado, consulta `GET /api/v1/estado`. Si ha caducado, el backend usa el último periodo válido del mismo día de la semana y lo indica ahí.
 
-Al terminar una importación, el backend reagrupa las paradas y recarga el horario sin reiniciarse.
+---
 
-## API pública (sin login)
+## Cómo funciona por dentro
 
-| Método y ruta | Qué devuelve |
+### Red y agrupación de paradas (`horario/Red`, `paradas/AgrupacionParadasService`)
+- Todas las paradas y líneas de todos los operadores se cargan en memoria, junto con una rejilla espacial para buscar "lo que hay cerca".
+- Las paradas se **agrupan por sitio** si cumplen una de estas condiciones:
+  - comparten estación padre en el GTFS;
+  - tienen el mismo nombre base a menos de 350 m;
+  - están unidas en `intercambiador_enlace`.
+
+  Así, "Sol" reúne Cercanías y las líneas de Metro, y el panel las muestra juntas.
+- Transbordos a pie: entre paradas a menos de 350 m (distancia × 1,3 de rodeo, a 1,2 m/s) y los enlaces de intercambiador.
+
+### Horario del día (`horario/HorarioDia`, `horario/HorarioService`)
+- Se construye un horario por **día de servicio**. Las horas van en segundos desde el inicio del día y pueden pasar de 24:00 (los trenes de madrugada).
+- Los viajes por **frecuencia** (Metro: "cada X min") se expanden en viajes concretos.
+- Los viajes se agrupan en **patrones**: misma secuencia de paradas y sin adelantamientos.
+- Se calcula y se guarda en caché bajo demanda; al importar un GTFS se invalida.
+
+### Panel de llegadas (`llegadas/LlegadasService`)
+- Mira 45 min atrás (por si hay trenes retrasados) y 3 h hacia delante, en el día de servicio de ayer y en el de hoy.
+- Aplica el retraso en vivo de cada tren en esa parada y marca los trenes suprimidos.
+- Muestra como máximo 3 salidas por línea y destino, y guarda el resultado en caché 20 s.
+- Cada llegada indica su **fuente**:
+  - `TIEMPO_REAL`: horario corregido con el dato del operador.
+  - `PROGRAMADO`: horario oficial.
+  - `FRECUENCIA`: estimación a partir de "cada X min" (`cadaMin`).
+
+### Planificador (`planificador/Raptor`, `planificador/ViajesService`)
+- **RAPTOR** (Delling et al., 2012): cada ronda añade un vehículo más, así que salen solas la opción "llegar antes" y la de "menos transbordos".
+- Origen y destino pueden ser coordenadas (andando hasta las paradas a menos de 900 m, o 2,25 km si no hay ninguna) o un id de parada.
+- Busca la hora pedida y las dos salidas siguientes, y añade la opción "ir andando" si el trayecto es corto.
+- **Modo ByPass**:
+  1. Calcula la ruta sin tener en cuenta los avisos.
+  2. Calcula otra penalizando las líneas con avisos: +5 min si hay retrasos, +20 min si es grave.
+  3. Repite bloqueando las líneas con incidencia grave.
+  4. Si la ruta "normal" pasa por una línea afectada y hay alternativa, la marca como `AFECTADA_INCIDENCIA` y destaca la `BYPASS`.
+- Ordena por hora de llegada + 4 min por transbordo. Etiquetas posibles: `RECOMENDADA`, `BYPASS`, `MAS_RAPIDA`, `MENOS_TRANSBORDOS`, `AFECTADA_INCIDENCIA`.
+- Cada itinerario indica su `fiabilidad`: ALTA, MEDIA o BAJA.
+
+### Tiempo real
+- `GtfsRtSyncService` lee el GTFS-RT de Renfe: posiciones y retrasos cada 30 s, avisos cada 60 s.
+  - Los retrasos se guardan en memoria (`tiemporeal/EstadoTiempoReal`, caducan a los 10 min) y en la tabla `tren`.
+  - Los avisos oficiales se guardan como reportes del usuario de sistema `sistema_gtfsrt@bypass.local`.
+- **Para añadir EMT, CRTM u otros**: implementa `llegadas/FuenteLlegadas` como un `@Component`. El panel la usa automáticamente en las paradas que soporte.
+
+### Avisos (`avisos/AvisosService`)
+- Junta los avisos oficiales y los reportes de la comunidad activos, en caché 30 s.
+- Gravedad: `NORMAL` < `AVISO` < `RETRASOS` < `GRAVE`.
+  - Un corte de vía, una avería o un problema de infraestructura es `GRAVE` si es oficial o está confirmado. Si no, es `RETRASOS`.
+  - Un retraso es `RETRASOS` si está confirmado. Si no, es `AVISO`.
+  - **Un reporte sin confirmar nunca bloquea una línea.**
+- Los avisos de una línea afectan a todas sus variantes: un aviso en la C4 afecta a la C4a y a la C4b.
+
+---
+
+## API
+
+Todas las rutas cuelgan de `/api/v1`. Los errores devuelven JSON con `status` y `error`.
+
+### Pública (sin cuenta)
+
+| Método y ruta | Parámetros | Devuelve |
+|---|---|---|
+| `GET /viajes` | `desde`, `hasta` (`lat,lon` o id de parada); opcionales `fecha` (AAAA-MM-DD), `hora` (HH:mm), `soloAccesible`, `maxTransbordos` (0–4) | Itinerarios con sus tramos (a pie o en transporte), horas, fuente, retraso y estado de la línea |
+| `GET /paradas/{id}/llegadas` | `linea` (p. ej. `C4`, `79`, `L5`), `agrupar` (por defecto `true`), `limite` (por defecto 15) | Panel con las próximas salidas y los avisos de esas líneas |
+| `GET /paradas/cercanas` | `lat`, `lon`, `radio` (por defecto 800 m), `limite`, `llegadas` (por defecto `true`) | Sitios cercanos con distancia, minutos andando, líneas y próximas llegadas |
+| `GET /paradas/{id}` | | Ficha: líneas, paradas del mismo sitio, transbordos y accesibilidad |
+| `GET /buscar` | `q`, `limite` | Paradas (por nombre o código de poste) y líneas (por código o nombre) |
+| `GET /lineas` | `modo` (`CERCANIAS`, `METRO`, `METRO_LIGERO`, `BUS_EMT`, `BUS_INTERURBANO`, `BUS_URBANO`) | Líneas comerciales |
+| `GET /lineas/{id}` | | Recorrido por sentido y avisos activos |
+| `GET /avisos` | `linea`, `operador` | Avisos activos |
+| `GET /estado` | | Vigencia de cada GTFS y última sincronización del tiempo real |
+
+Ejemplo de una llegada:
+
+```json
+{
+  "idParada": "madrid_renfe_18101", "parada": "Sol",
+  "linea": "C4", "color": "#2C2A86", "modo": "CERCANIAS", "operador": "RENFE_CERCANIAS",
+  "destino": "Parla", "minutos": 4, "hora": "08:27", "horaProgramada": "08:25",
+  "retrasoMin": 2, "fuente": "TIEMPO_REAL", "estado": "EN_HORA",
+  "cadaMin": null, "estadoLinea": "NORMAL"
+}
+```
+
+### Cuentas e incidencias
+
+| Método y ruta | Acceso | Qué hace |
+|---|---|---|
+| `POST /auth/anonimo` | Público | Sesión anónima |
+| `POST /auth/register`, `POST /auth/login` | Público | Registro y login (JWT + cookie de refresco) |
+| `POST /auth/refresh`, `POST /auth/logout` | Público | Renovar o cerrar sesión |
+| `POST /incidencias` | Con sesión | Reportar: `RETRASO`, `AVERIA_TREN`, `INFRAESTRUCTURA`, `AGLOMERACION`, `CORTE_VIA`, `OTRO` |
+| `POST /incidencias/{id}/votar` | Con sesión | Confirmar o desmentir un reporte (`esVeridico`) |
+| `GET /incidencias/linea/{idLinea}` | Público | Reportes de una línea |
+| `GET /trenes/{idTren}/vagones` | Público | Termómetro de ocupación por vagón |
+| `POST /trenes/{idTren}/vagones/reportar` | Con sesión | Reportar la ocupación de un vagón |
+| `GET /trenes/linea/{idLinea}` | Con sesión | Trenes activos de una línea |
+
+### Compatibilidad (primeras versiones de la app)
+
+| Método y ruta | Notas |
 |---|---|
-| `GET /api/v1/viajes?desde=40.41,-3.70&hasta=madrid_renfe_18101` | Itinerarios recomendados. `desde` y `hasta` admiten coordenadas `lat,lon` o un id de parada. Opcionales: `fecha`, `hora` (HH:mm), `soloAccesible`, `maxTransbordos` |
-| `GET /api/v1/paradas/{id}/llegadas?linea=C4&agrupar=true` | Panel de llegadas. Con `agrupar`, incluye todo el intercambiador (en Sol salen Cercanías y Metro) |
-| `GET /api/v1/paradas/cercanas?lat=..&lon=..&radio=800` | Paradas cercanas con sus líneas y próximas llegadas |
-| `GET /api/v1/paradas/{id}` | Ficha de la parada: líneas, paradas del mismo sitio y transbordos |
-| `GET /api/v1/buscar?q=gaspar` | Búsqueda de paradas (nombre o código de poste) y de líneas |
-| `GET /api/v1/lineas?modo=METRO` | Líneas, opcionalmente filtradas por modo |
-| `GET /api/v1/lineas/{id}` | Recorridos por sentido y avisos activos de la línea |
-| `GET /api/v1/avisos?linea=C4` | Avisos activos, oficiales y de la comunidad |
-| `GET /api/v1/estado` | Vigencia de cada GTFS y estado del tiempo real |
+| `GET /catalogo/lineas`, `/catalogo/lineas/{id}/estaciones`, `/catalogo/estaciones`, `/catalogo/estaciones/{id}/detalle`, `/catalogo/cercanas` | Catálogo antiguo; `/cercanas` ya usa el servicio nuevo |
+| `GET /rutas/buscar?origen=&destino=&soloPmr=` | Usa el planificador nuevo |
+| `POST /rutas/estado-habituales` | Estado de las rutas guardadas del usuario (`OK` / `ALTERADO`), con el planificador nuevo |
 
-Cada llegada y cada tramo de un viaje indica su `fuente`:
+### Administración
 
-- `TIEMPO_REAL`: horario corregido con el retraso que publica el operador.
-- `PROGRAMADO`: horario oficial, sin datos en vivo.
-- `FRECUENCIA`: el operador solo publica "cada X minutos", así que la hora es una estimación.
+| Método y ruta | Parámetros (multipart) |
+|---|---|
+| `POST /admin/gtfs/importar` | `file` (ZIP), `prefijo`, `operador`, `nucleo`, `filtroRoutePrefix` (Renfe: `10` = Madrid) |
+| `POST /admin/gtfs/horarios` | `file`, `prefijo`, `filtroRoutePrefix` |
 
-Siguen disponibles las rutas anteriores (`/auth`, `/incidencias`, `/trenes`, `/catalogo`, `/rutas`). `/rutas/buscar` y `/rutas/estado-habituales` usan ya el planificador nuevo.
+Las rutas de admin están **abiertas cuando `SWAGGER_ENABLED=true`** (modo desarrollo). Si no, piden sesión.
 
-## Administración
+---
 
-- `POST /api/v1/admin/gtfs/importar`: paradas y líneas de un GTFS (multipart: `file`, `prefijo`, `operador`, `filtroRoutePrefix`).
-- `POST /api/v1/admin/gtfs/horarios`: horarios del mismo GTFS.
+## Base de datos
 
-> ⚠️ Mientras estemos en desarrollo, las rutas de admin están abiertas y el secreto JWT tiene un valor por defecto. Antes de publicar hay que pasar la checklist de seguridad de `docs/ANALISIS_Y_PLAN_BASE.md`.
+Migraciones en `src/main/resources/db/migration`:
+- `V1__esquema_base.sql`: el esquema original del dump.
+- `V2__base_multioperador.sql`:
+  - añade `operador`, `modo`, estación padre, `grupo` y `nombre_normalizado` a `estacion`, y `modo` y `color_texto` a `linea`;
+  - amplía los IDs;
+  - arregla los acentos rotos de `intercambiador_enlace`;
+  - añade índices;
+  - borra `alternativa_ruta`.
+
+| Tabla | Contenido |
+|---|---|
+| `estacion` | Paradas y estaciones de todos los operadores |
+| `linea`, `linea_estacion` | Líneas y sus paradas |
+| `intercambiador_enlace` | Pasillos entre estaciones (minutos, accesibilidad) |
+| `gtfs_trip`, `gtfs_stop_time`, `gtfs_frequency` | Horarios |
+| `gtfs_service_calendar`, `gtfs_service_exception` | Qué días circula cada servicio |
+| `tren` | Último estado en vivo de cada tren de Renfe |
+| `reporte_incidencia`, `voto_reporte` | Avisos oficiales y de la comunidad, con votos |
+| `ocupacion_vagon` | Termómetro de vagones |
+| `usuario`, `refresh_token` | Cuentas y sesiones |
+| `log_analitica_operador` | Analítica para operadores |
+
+---
+
+## Estructura del código
+
+```
+src/main/java/com/bypass/backend/
+├── controller/     Endpoints REST
+├── horario/        Red en memoria, horario por día y su carga desde la BD
+├── paradas/        Agrupación de paradas, búsqueda, cercanas y líneas
+├── llegadas/       Panel de llegadas y la interfaz FuenteLlegadas
+├── planificador/   RAPTOR y el servicio /viajes con el modo ByPass
+├── avisos/         Avisos oficiales y de la comunidad, con gravedad
+├── tiemporeal/     Estado en vivo de los trenes
+├── service/        Importador GTFS, GTFS-RT de Renfe, auth, incidencias y adaptadores antiguos
+├── security/       JWT y límite de intentos de login
+├── entity/, repository/, dto/   JPA y DTOs de las rutas antiguas
+├── config/         Seguridad, CORS y cabeceras
+├── exception/      Gestión de errores
+└── util/           Modos de transporte y utilidades de texto y distancia
+scripts/importar-gtfs.sh   Descarga e importación de GTFS
+docs/                      Análisis y plan
+```
+
+---
+
+## Configuración
+
+| Variable / propiedad | Por defecto | Para qué |
+|---|---|---|
+| `DB_URL`, `DB_USER`, `DB_PASS` | `jdbc:postgresql://localhost:5434/bypass_db`, `bypass`, `bypass` | Base de datos |
+| `PORT` | `8080` | Puerto HTTP |
+| `GTFSRT_ENABLED` | `true` | Tiempo real de Renfe |
+| `SWAGGER_ENABLED` | `false` | Swagger y rutas de admin abiertas |
+| `JWT_SECRET` | valor de desarrollo | Firma de los tokens |
+| `COOKIE_SECURE` | `false` | Cookie de refresco solo por HTTPS |
+| `app.llegadas.cache-segundos` | `20` | Caché del panel |
+| `app.planificador.radio-transbordo-m` | `350` | Distancia máxima de un transbordo a pie |
+| `app.planificador.radio-acceso-m` | `900` | Paradas candidatas desde una coordenada |
+| `app.planificador.max-transbordos` | `3` | Transbordos por defecto |
+| `app.planificador.velocidad-pie`, `factor-rodeo` | `1.2` m/s, `1.3` | Cálculo de tiempos andando |
+
+---
 
 ## Tests
 
@@ -93,4 +297,33 @@ Siguen disponibles las rutas anteriores (`/auth`, `/incidencias`, `/trenes`, `/c
 ./mvnw test
 ```
 
-Incluyen el planificador RAPTOR con horarios inventados, la agrupación de paradas, los avisos, el panel de llegadas y la normalización de textos.
+| Test | Qué comprueba |
+|---|---|
+| `RaptorTest` | Viaje directo, transbordo más rápido, línea bloqueada, retraso que hace perder el enlace y tren cancelado, con horarios inventados |
+| `AgrupacionParadasServiceTest` | Agrupación por estación padre, nombre y enlaces |
+| `LlegadasServiceTest` | Panel agrupado por sitio, retraso por tren, trenes suprimidos y servicios pasada la medianoche |
+| `AvisosServiceTest` | Gravedad y familias de línea (C4 → C4a/C4b) |
+| `TextoTest` | Normalización de nombres y distancias |
+| `BackendApplicationTests` | Que la aplicación arranca |
+
+---
+
+## Seguridad
+
+Mientras estemos en desarrollo **se deja así a propósito**, para probar fácil: admin abierto con Swagger, `JWT_SECRET` por defecto y el dump en el repo.
+
+Antes de publicar, hay que pasar la checklist de `docs/ANALISIS_Y_PLAN_BASE.md` (sección 4, "Antes de publicar"):
+- admin solo para `ADMIN`;
+- secreto JWT obligatorio;
+- `COOKIE_SECURE=true` y CORS limitado al dominio de la app;
+- sacar `bypass.dump` del historial;
+- límite de peticiones en las rutas públicas.
+
+---
+
+## Próximos pasos
+
+1. Reimportar los GTFS actuales (Metro caducado, L3 sin viajes, Renfe desfasado).
+2. Claves de EMT MobilityLabs / CRTM → nuevas `FuenteLlegadas` para buses en tiempo real.
+3. Fase 4: chat y comunidad por línea sobre `reporte_incidencia` y los votos.
+4. Checklist de seguridad antes de publicar.
