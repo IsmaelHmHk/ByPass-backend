@@ -83,6 +83,7 @@ public class SecurityConfig {
                             "/api/v1/buscar",
                             "/api/v1/lineas/**",
                             "/api/v1/viajes",
+                            "/api/v1/vehiculos",
                             "/api/v1/avisos",
                             "/api/v1/estado",
                             "/api/v1/estado/salud"

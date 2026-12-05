@@ -11,6 +11,7 @@ Backend de **ByPass**, la app para moverse por la Comunidad de Madrid con todos 
 | "Ojo, la L5 va fatal" | **Chat por línea** en vivo, con moderación por denuncias | `/lineas/{id}/chat` |
 | "¿Cómo va mi ruta de casa al curro?" | **Favoritos**: mis paradas con sus llegadas y mis rutas con su estado (y la alternativa si hay incidencia) | `/favoritos/...` |
 | "¿Esta línea suele ir mal a esta hora?" | **Puntualidad histórica**: "a esta hora suele ir con unos 5 min de retraso" | `GET /api/v1/lineas/{id}/puntualidad` |
+| "¿Dónde está mi tren ahora?" | **Trenes y metros en circulación** con su posición (horario + retraso en vivo), destino y próximas paradas, para verlos moverse en el mapa | `GET /api/v1/vehiculos?zona=oeste,sur,este,norte` |
 
 Y para verlo todo sin la app: una **web de pruebas** con mapa en `http://localhost:8080/` (ver [Web de pruebas](#web-de-pruebas)).
 
