@@ -18,7 +18,9 @@ Leyenda: ✅ hecho · 🔧 se puede hacer sin ti · 👤 te toca a ti (cuentas, 
 | Puntualidad | Historial de retrasos de Cercanías y "a esta hora suele ir con X min" |
 | Mapa | Web de pruebas mobile-first con mapa vectorial, paradas, rutas y líneas dibujadas |
 | Trenes en vivo | `/vehiculos`: dónde va cada tren o metro ahora (horario + retraso en vivo de Renfe), con sus próximas paradas para moverlo en el mapa; trenes en 3D en la web |
-| Rutas de calle a calle | Buscador de direcciones (Photon/OSM) en la web, opciones agrupadas, paso a paso y trayecto dibujado |
+| Rutas de calle a calle | Buscador de direcciones (Photon/OSM) en la web, opciones agrupadas, paso a paso y trayecto dibujado; los tramos a pie van por las calles (enrutador peatonal de OSM, sin clave) |
+| Mis sitios | Casa, Trabajo y viajes guardados en la web (en el propio móvil, sin cuenta) |
+| En marcha | Modo que guía el viaje: qué hacer ahora, avance solo con la ubicación, "bájate en la próxima", pantalla encendida |
 | Salud técnica | `/estado/salud`, `HEALTHCHECK` en Docker, CI en GitHub Actions, 48 tests |
 
 ---
@@ -42,14 +44,14 @@ Leyenda: ✅ hecho · 🔧 se puede hacer sin ti · 👤 te toca a ti (cuentas, 
 
 Por orden de impacto:
 
-1. **Andar por calles reales** en los tramos a pie (hoy, línea recta), **Casa/Trabajo y trayectos guardados** en la web y **modo "En marcha"** que sigue tu viaje.
-2. **Puntualidad en el planificador**: que cada tramo de Cercanías diga "suele ir con 4 min de retraso" y que el modo ByPass lo use para el margen de los transbordos.
-2. **Avisos del chat más difíciles de engañar**: contar menos las cuentas anónimas recién creadas y los textos repetidos entre cuentas.
-3. **Notificaciones preparadas**: guardar el token del móvil y tener la cola de avisos lista, para que con Firebase solo falte enchufar el envío.
-4. **Accesibilidad completa**: ascensores y paradas accesibles en el panel y en el mapa (el GTFS lo trae en `wheelchair_boarding`).
-5. **Límite de peticiones** en las rutas públicas (el planificador es lo más caro).
-6. **Tests de integración** de `/viajes` y el chat con una base de datos de prueba (Testcontainers o el Postgres del CI).
-7. **Más pulido en la web**: modo oscuro y fondo con nombres de calles en español.
+1. **Puntualidad en el planificador**: que cada tramo de Cercanías diga "suele ir con 4 min de retraso" y que el modo ByPass lo use para el margen de los transbordos.
+2. **Compartir un viaje** con un enlace y **web instalable** (PWA) para tenerla como app en el móvil.
+3. **Avisos del chat más difíciles de engañar**: contar menos las cuentas anónimas recién creadas y los textos repetidos entre cuentas.
+4. **Notificaciones preparadas**: guardar el token del móvil y tener la cola de avisos lista, para que con Firebase solo falte enchufar el envío.
+5. **Accesibilidad completa**: ascensores y paradas accesibles en el panel y en el mapa (el GTFS lo trae en `wheelchair_boarding`).
+6. **Límite de peticiones** en las rutas públicas (el planificador es lo más caro).
+7. **Tests de integración** de `/viajes` y el chat con una base de datos de prueba (Testcontainers o el Postgres del CI).
+8. **Más pulido en la web**: modo oscuro y fondo con nombres de calles en español.
 
 ---
 
