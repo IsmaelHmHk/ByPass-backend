@@ -79,7 +79,16 @@ function insigniaModo(modo) {
 function avisoCaja(a) {
   return h('div', { class: `aviso ${a.gravedad}` }, icono('aviso'),
     h('div', {}, h('b', {}, a.linea ? `${a.linea}: ` : ''), a.descripcion || tipoAviso(a.tipo),
-      a.fuente === 'COMUNIDAD' ? h('div', { class: 'sub' }, `Reportado por viajeros · ${a.estado === 'CONFIRMADO' ? 'confirmado' : 'sin confirmar'}`) : null));
+      a.fuente === 'COMUNIDAD' ? h('div', { class: 'sub' }, `Reportado por viajeros · ${a.estado === 'CONFIRMADO' ? 'confirmado' : 'sin confirmar'}`) : null,
+      a.fuente === 'CHAT' ? h('div', { class: 'sub' }, 'Detectado automáticamente en el chat de la línea') : null));
+}
+const DIA_TIPO = { LABORABLE: 'Los laborables', SABADO: 'Los sábados', FESTIVO: 'Los domingos y festivos' };
+/** "Suele ir con X min" a partir del historial de retrasos (solo líneas con tiempo real). */
+function puntualidadCaja(p) {
+  if (!p) return null;
+  return h('div', { class: 'aviso info' }, icono('info'),
+    h('div', {}, p.resumen || `Sin datos suficientes para esta hora`,
+      h('div', { class: 'sub' }, `${DIA_TIPO[p.tipoDia] || ''}: ${p.pctPuntuales}% de ${p.viajes} trenes a su hora (últimas ${Math.round(p.dias / 7)} semanas)`)));
 }
 const tipoAviso = (t) => ({ RETRASO: 'Retrasos', AVERIA_TREN: 'Avería', INFRAESTRUCTURA: 'Problema en la vía', AGLOMERACION: 'Aglomeración', CORTE_VIA: 'Corte de vía' }[t] || 'Incidencia');
 
@@ -641,6 +650,7 @@ VISTAS.linea = async ({ id, pestana = 'recorrido' }) => {
     h('div', { class: 'cabecera' }, chipLinea(L),
       h('div', { class: 'crece' }, h('h2', {}, L.nombre || `${NOMBRE_MODO[L.modo]} ${L.codigo}`), h('div', { class: 'sub' }, NOMBRE_MODO[L.modo]))),
     d.avisos.map(avisoCaja),
+    puntualidadCaja(d.puntualidad),
     h('div', { class: 'pestanas' }, Object.values(botonesPestana)),
     cuerpo,
   );

@@ -10,6 +10,9 @@ Backend de **ByPass**, la app para moverse por la Comunidad de Madrid con todos 
 | "¿Qué hay cerca?" / "Busca Gaspar" | Paradas cercanas y buscador de paradas y líneas | `/paradas/cercanas`, `/buscar` |
 | "Ojo, la L5 va fatal" | **Chat por línea** en vivo, con moderación por denuncias | `/lineas/{id}/chat` |
 | "¿Cómo va mi ruta de casa al curro?" | **Favoritos**: mis paradas con sus llegadas y mis rutas con su estado (y la alternativa si hay incidencia) | `/favoritos/...` |
+| "¿Esta línea suele ir mal a esta hora?" | **Puntualidad histórica**: "a esta hora suele ir con unos 5 min de retraso" | `GET /api/v1/lineas/{id}/puntualidad` |
+
+Y para verlo todo sin la app: una **web de pruebas** con mapa en `http://localhost:8080/` (ver [Web de pruebas](#web-de-pruebas)).
 
 El análisis y el plan completos están en [`docs/ANALISIS_Y_PLAN_BASE.md`](docs/ANALISIS_Y_PLAN_BASE.md).
 
@@ -25,6 +28,11 @@ El análisis y el plan completos están en [`docs/ANALISIS_Y_PLAN_BASE.md`](docs
 - Chat por línea con actualizaciones en vivo (SSE), límites de envío, filtro de enlaces y teléfonos, y moderación por denuncias.
 - Paradas favoritas y rutas guardadas, con su estado al momento (OK, avisos, retrasos o alterada con alternativa ByPass).
 - Cuentas de usuario (anónima, registro y login) con JWT, y el termómetro de ocupación de vagones.
+- **Avisos automáticos desde el chat**: si varios viajeros escriben en el chat de una línea en pocos minutos, sale un aviso "posible incidencia" (sin confirmar) en paneles, líneas y planificador.
+- **Historial de retrasos** de Cercanías y estadística de puntualidad por línea y franja horaria.
+- **Trazado real** de las líneas (shapes del GTFS) en los recorridos y en cada tramo de los itinerarios, para pintarlos en el mapa.
+- **Web de pruebas mobile-first** con mapa vectorial, servida por el propio backend.
+- Comprobación de salud (`/estado/salud`) y CI en GitHub Actions.
 
 **Todavía no**
 - Tiempo real de **EMT** e **interurbanos**: no hay claves de API. Mientras tanto se muestra el horario programado y el hueco para conectarlos ya existe (ver [Tiempo real](#tiempo-real)).
@@ -58,7 +66,7 @@ docker compose up -d postgres
 # 2. (Opcional) Datos de prueba: Renfe + Metro
 pg_restore -h localhost -p 5434 -U bypass -d bypass_db --no-owner bypass.dump
 
-# 3. Backend en http://localhost:8080
+# 3. Backend en http://localhost:8080 (y la web de pruebas en la misma dirección)
 SWAGGER_ENABLED=true ./mvnw spring-boot:run
 ```
 
@@ -74,12 +82,31 @@ Comprobaciones rápidas:
 
 ```bash
 curl localhost:8080/api/v1/estado                    # vigencia de cada GTFS y tiempo real
+curl localhost:8080/api/v1/estado/salud              # UP / DEGRADADO / DOWN y qué falla
 curl "localhost:8080/api/v1/buscar?q=sol"
 curl "localhost:8080/api/v1/paradas/madrid_renfe_18101/llegadas"
 curl "localhost:8080/api/v1/viajes?desde=40.2420,-3.7680&hasta=40.4350,-3.7190"   # Parla → Moncloa
 ```
 
 Swagger: `http://localhost:8080/swagger-ui.html` (con `SWAGGER_ENABLED=true`).
+
+---
+
+## Web de pruebas
+
+En `http://localhost:8080/` hay una web **pensada para el móvil** (en escritorio el panel pasa a la izquierda) para probar todo sin la app:
+
+- **Mapa vectorial** (MapLibre GL) con fondo claro de [OpenFreeMap](https://openfreemap.org), gratis y sin clave. Si no carga, usa las teselas de OpenStreetMap.
+- Buscador de paradas y líneas; las **paradas aparecen en el mapa** al acercarte (zoom 13,5 o más), con el color de su modo.
+- **Panel de llegadas** de cada parada, que se refresca cada 20 s, con estrella para guardarla.
+- **Planificador** "de aquí a aquí": origen en tu ubicación, en una parada o tocando el mapa; itinerarios con etiquetas, "sal en X min", el **trazado dibujado** (a pie, discontinuo) y el paso a paso.
+- **Línea**: recorrido en el mapa, avisos, puntualidad histórica y su **chat en vivo**.
+- Inicio con tus favoritos y lo que tienes cerca.
+- Sesión anónima automática (se abre sola al escribir en el chat o guardar algo).
+
+Archivos en `src/main/resources/static/`: `index.html`, `web/` (JS en módulos, sin compilar) y `vendor/maplibre/` (copiada en el repo, sin CDN). La CSP solo deja salir a las teselas.
+
+> No sustituye a la app: sirve para enseñar y probar el backend, y como referencia de cómo debería verse el mapa en la app.
 
 ---
 
@@ -162,6 +189,18 @@ Para saber si un GTFS ha caducado, consulta `GET /api/v1/estado`. Si ha caducado
   - Un retraso es `RETRASOS` si está confirmado. Si no, es `AVISO`.
   - **Un reporte sin confirmar nunca bloquea una línea.**
 - Los avisos de una línea afectan a todas sus variantes: un aviso en la C4 afecta a la C4a y a la C4b.
+- **Avisos desde el chat** (`avisos/ActividadChat`): si **3 o más viajeros distintos** escriben en el chat de una línea en **15 min**, se genera un aviso `ACTIVIDAD_CHAT` con fuente `CHAT` e id negativo (no se vota). Por las palabras que usan se adivina el tema: tren parado o avería, retrasos, aglomeración o "posible incidencia". Es `AVISO`, y sube a `RETRASOS` si son 5 o más hablando de parones o retrasos. Nunca es `GRAVE` ni bloquea la línea. Desaparece solo cuando el chat se calma.
+
+### Historial de retrasos y puntualidad (`historial/HistorialRetrasos`)
+- En cada lectura del tiempo real de Renfe se guarda, por viaje y día, el **peor retraso** visto y el último (`retraso_viaje`). Se borra a los 60 días.
+- `GET /lineas/{id}/puntualidad` calcula, para el **mismo tipo de día que hoy** (laborable, sábado o domingo) y las **últimas 4 semanas** (sin contar hoy), por cada hora: viajes, retraso medio, retraso **habitual** (mediana), % de trenes a su hora (menos de 3 min) y % con más de 5 min. Con menos de 6 viajes en una franja no da cifra.
+- `resumen` es la frase para la app: "A esta hora suele ir con unos 5 min de retraso (57% de los trenes más de 5 min tarde)". También va dentro de `GET /lineas/{id}` (`puntualidad`, `null` si la línea no tiene tiempo real).
+
+### Trazado de las líneas (`horario/GeometriaService`, `horario/Polilinea`)
+- El importador lee `shapes.txt` y guarda cada trazado como **polilínea codificada** (formato de Google, precisión 1e-5) en `gtfs_shape`; cada viaje apunta al suyo (`gtfs_trip.shape_id`).
+- Cada tramo en transporte de `/viajes` trae `geometria`: el trazado recortado entre la parada de subida y la de bajada. Si el GTFS no trae shapes (Renfe) o el recorte no cuadra, son rectas entre paradas. Los tramos a pie, una recta.
+- `GET /lineas/{id}` trae la `geometria` de cada sentido.
+- Puntos en orden `[lon, lat]`, como GeoJSON, listos para el mapa.
 
 ### Chat por línea (`comunidad/ChatLineaService`, `comunidad/ChatEnVivo`)
 - Un chat por **familia de línea**: la C4, la C4a y la C4b comparten conversación.
@@ -202,9 +241,12 @@ Todas las rutas cuelgan de `/api/v1`. Los errores devuelven JSON con `status` y 
 | `GET /paradas/{id}` | | Ficha: líneas, paradas del mismo sitio, transbordos y accesibilidad |
 | `GET /buscar` | `q`, `limite` | Paradas (por nombre o código de poste) y líneas (por código o nombre) |
 | `GET /lineas` | `modo` (`CERCANIAS`, `METRO`, `METRO_LIGERO`, `BUS_EMT`, `BUS_INTERURBANO`, `BUS_URBANO`) | Líneas comerciales |
-| `GET /lineas/{id}` | | Recorrido por sentido y avisos activos |
+| `GET /lineas/{id}` | | Recorrido por sentido (con `geometria`), avisos activos y puntualidad |
+| `GET /lineas/{id}/puntualidad` | | Retraso habitual por franja horaria (ver arriba) |
+| `GET /paradas/en-zona` | `minLat`, `minLon`, `maxLat`, `maxLon`, `limite` (por defecto 400, máx. 1500) | Paradas dentro del recuadro, una por sitio, para pintarlas en el mapa (recuadro máx. ~0,25° × 0,35°) |
 | `GET /avisos` | `linea`, `operador` | Avisos activos |
 | `GET /estado` | | Vigencia de cada GTFS y última sincronización del tiempo real |
+| `GET /estado/salud` | | `UP`, `DEGRADADO` (GTFS caducado, tiempo real parado…) o `DOWN` (sin BD, responde 503), con la lista de problemas. Lo usa el `HEALTHCHECK` de Docker |
 
 Ejemplo de una llegada:
 
@@ -284,6 +326,8 @@ Migraciones en `src/main/resources/db/migration`:
   - añade índices;
   - borra `alternativa_ruta`.
 - `V3__comunidad_y_favoritos.sql`: chat por línea, denuncias, paradas favoritas y rutas guardadas.
+- `V4__geometria_recorridos.sql`: `gtfs_shape` y `gtfs_trip.shape_id`.
+- `V5__historial_retrasos.sql`: `retraso_viaje`.
 
 | Tabla | Contenido |
 |---|---|
@@ -299,6 +343,8 @@ Migraciones en `src/main/resources/db/migration`:
 | `log_analitica_operador` | Analítica para operadores |
 | `mensaje_linea`, `denuncia_mensaje` | Chat por línea y sus denuncias |
 | `parada_favorita`, `ruta_guardada` | Favoritos de cada usuario |
+| `gtfs_shape` | Trazados de las líneas (polilínea codificada) |
+| `retraso_viaje` | Historial de retrasos por viaje y día |
 
 ---
 
@@ -313,7 +359,8 @@ src/main/java/com/bypass/backend/
 ├── comunidad/      Chat por línea: mensajes, filtro, denuncias y conexiones en vivo
 ├── favoritos/      Paradas favoritas y rutas guardadas con su estado
 ├── planificador/   RAPTOR y el servicio /viajes con el modo ByPass
-├── avisos/         Avisos oficiales y de la comunidad, con gravedad
+├── avisos/         Avisos oficiales, de la comunidad y los automáticos del chat
+├── historial/      Historial de retrasos y puntualidad por franja
 ├── tiemporeal/     Estado en vivo de los trenes
 ├── service/        Importador GTFS, GTFS-RT de Renfe, auth, incidencias y adaptadores antiguos
 ├── security/       JWT y límite de intentos de login
@@ -321,8 +368,10 @@ src/main/java/com/bypass/backend/
 ├── config/         Seguridad, CORS y cabeceras
 ├── exception/      Gestión de errores
 └── util/           Modos de transporte y utilidades de texto y distancia
+src/main/resources/static/  Web de pruebas (index.html, web/, vendor/maplibre/)
 scripts/importar-gtfs.sh   Descarga e importación de GTFS
-docs/                      Análisis y plan
+docs/                      Análisis, plan y hoja de ruta
+.github/workflows/ci.yml   CI: compila y pasa los tests con un Postgres de servicio
 ```
 
 ---
@@ -345,6 +394,8 @@ docs/                      Análisis y plan
 | `app.chat.horas-vida` | `6` | Horas que se ve un mensaje |
 | `app.chat.segundos-entre-mensajes`, `max-por-10-min` | `10`, `8` | Límites de envío |
 | `app.chat.denuncias-para-ocultar` | `3` | Denuncias para retirar un mensaje |
+| `CHAT_USUARIOS_AVISO` (`app.chat.usuarios-para-aviso`) | `3` | Viajeros distintos en el chat para generar un aviso (0 = apagado) |
+| `app.chat.minutos-para-aviso` | `15` | Ventana de tiempo para contarlos |
 
 ---
 
@@ -363,7 +414,12 @@ docs/                      Análisis y plan
 | `TextoTest` | Normalización de nombres y distancias |
 | `FiltroMensajesTest` | Enlaces, teléfonos, longitud, gritos y nivel del autor en el chat |
 | `FavoritosServiceTest` | Estado de una ruta guardada (OK, avisos, retrasos, alterada con y sin alternativa), hora de consulta y días |
-| `BackendApplicationTests` | Que la aplicación arranca |
+| `PolilineaTest` | Codificar y decodificar polilíneas (ejemplo oficial de Google) y recortar un trazado entre dos paradas |
+| `ActividadChatTest` | Aviso automático del chat: mínimo de viajeros, temas (parado, retrasos, aglomeración), tildes y gravedad |
+| `HistorialRetrasosTest` | Retraso habitual (mediana), % puntuales, cancelados aparte y tipo de día |
+| `BackendApplicationTests` | Que la aplicación arranca y las migraciones se aplican (necesita Postgres en el 5434) |
+
+44 tests. En GitHub se pasan solos en cada push (`.github/workflows/ci.yml`).
 
 ---
 
@@ -382,8 +438,10 @@ Antes de publicar, hay que pasar la checklist de `docs/ANALISIS_Y_PLAN_BASE.md` 
 
 ## Próximos pasos
 
-1. Reimportar los GTFS actuales (Metro caducado, L3 sin viajes, Renfe desfasado).
+La hoja de ruta completa, con lo que te toca a ti y lo que se puede hacer sin ti, está en [`docs/ROADMAP.md`](docs/ROADMAP.md). Lo más urgente:
+
+1. Reimportar los GTFS actuales (Metro caducado, L3 sin viajes, Renfe desfasado) y los de EMT, Metro Ligero e interurbanos (traen shapes: se verán las líneas por las calles).
 2. Claves de EMT MobilityLabs / CRTM → nuevas `FuenteLlegadas` para buses en tiempo real.
 3. Notificaciones push (Firebase) cuando una ruta guardada pasa a `ALTERADO`.
-4. Que la actividad del chat alimente los avisos: muchos mensajes de usuarios distintos en poco tiempo = posible incidencia.
+4. Llevar el mapa de la web a la app (mismo estilo, MapLibre nativo).
 5. Checklist de seguridad antes de publicar.

@@ -1,5 +1,6 @@
 package com.bypass.backend.controller;
 
+import com.bypass.backend.historial.HistorialRetrasos;
 import com.bypass.backend.paradas.LineasService;
 import jakarta.validation.constraints.Pattern;
 import lombok.RequiredArgsConstructor;
@@ -26,5 +27,11 @@ public class LineaController {
     @GetMapping("/{idLinea}")
     public LineasService.LineaDetalleDTO detalle(@PathVariable @Pattern(regexp = ParadaController.ID) String idLinea) {
         return lineasService.detalle(idLinea);
+    }
+
+    /** Retraso habitual por franja horaria (últimas 4 semanas, mismo tipo de día que hoy). */
+    @GetMapping("/{idLinea}/puntualidad")
+    public HistorialRetrasos.PuntualidadDTO puntualidad(@PathVariable @Pattern(regexp = ParadaController.ID) String idLinea) {
+        return lineasService.puntualidad(idLinea);
     }
 }

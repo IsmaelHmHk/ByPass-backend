@@ -3,6 +3,8 @@ package com.bypass.backend.service;
 import com.bypass.backend.entity.*;
 import com.bypass.backend.repository.*;
 import com.bypass.backend.tiemporeal.EstadoTiempoReal;
+import com.bypass.backend.avisos.AvisosService;
+import com.bypass.backend.historial.HistorialRetrasos;
 import com.google.transit.realtime.GtfsRealtime.*;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
@@ -37,6 +39,7 @@ public class GtfsRtSyncService {
     private final ReporteIncidenciaRepository reporteRepo;
     private final UsuarioRepository usuarioRepo;
     private final EstadoTiempoReal estadoTiempoReal;
+    private final HistorialRetrasos historialRetrasos;
 
     @Value("${app.gtfsrt.enabled:true}")
     private boolean enabled;
@@ -65,6 +68,7 @@ public class GtfsRtSyncService {
                     .collect(Collectors.toMap(Linea::getIdLinea, l -> l));
 
             int actualizados = 0;
+            List<HistorialRetrasos.Muestra> muestras = new ArrayList<>();
             for (FeedEntity entity : feed.getEntityList()) {
                 if (!entity.hasTripUpdate()) continue;
 
@@ -98,6 +102,9 @@ public class GtfsRtSyncService {
                 }
                 estadoTiempoReal.actualizar(PREFIJO_RENFE + tripIdRaw, new EstadoTiempoReal.ViajeEnVivo(
                         Math.max(0, retrasoSeg), cancelado, porParada, java.time.Instant.now()));
+                muestras.add(new HistorialRetrasos.Muestra(tripIdRaw,
+                        AvisosService.claveFamilia(linea.getOperador(), linea.getCodigoCorto()),
+                        linea.getIdLinea(), retrasoSeg, cancelado));
 
                 // "DETENIDO" ya no se deduce de un retraso grande: solo se sabe si el operador lo dice
                 String estado = cancelado ? "SUPRIMIDO" : (retrasoMin >= 4 ? "RETRASADO" : "EN_HORA");
@@ -118,6 +125,7 @@ public class GtfsRtSyncService {
             }
 
             estadoTiempoReal.marcarSincronizado();
+            historialRetrasos.registrar(muestras);
             log.info("GTFS-RT TripUpdates Madrid: {} trenes activos sincronizados (total entidades feed: {})",
                     actualizados, feed.getEntityCount());
         } catch (Exception ex) {

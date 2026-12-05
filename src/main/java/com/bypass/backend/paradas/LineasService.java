@@ -1,6 +1,7 @@
 package com.bypass.backend.paradas;
 
 import com.bypass.backend.avisos.AvisosService;
+import com.bypass.backend.historial.HistorialRetrasos;
 import com.bypass.backend.horario.GeometriaService;
 import com.bypass.backend.horario.HorarioDia;
 import com.bypass.backend.horario.HorarioService;
@@ -23,6 +24,7 @@ public class LineasService {
     private final HorarioService horarios;
     private final AvisosService avisos;
     private final GeometriaService geometria;
+    private final HistorialRetrasos historial;
 
     public record LineaResumenDTO(String idLinea, String codigo, String nombre, String modo, String operador,
                                   String color, String colorTexto, List<String> idsGtfs, String estado) {}
@@ -33,7 +35,7 @@ public class LineasService {
     public record RecorridoDTO(String idLinea, String destino, List<ParadaRecorridoDTO> paradas, List<double[]> geometria) {}
 
     public record LineaDetalleDTO(LineaResumenDTO linea, List<RecorridoDTO> recorridos,
-                                  List<AvisosService.Aviso> avisos) {}
+                                  List<AvisosService.Aviso> avisos, HistorialRetrasos.PuntualidadDTO puntualidad) {}
 
     public List<LineaResumenDTO> listar(String modo) {
         Red red = horarios.red();
@@ -77,7 +79,20 @@ public class LineasService {
         recorridos.sort(Comparator.comparingInt((RecorridoDTO r) -> -r.paradas().size()));
 
         return new LineaDetalleDTO(resumen(grupo, avisos.peorPorLinea()), recorridos,
-                avisos.deLinea(base.operador(), base.codigo()));
+                avisos.deLinea(base.operador(), base.codigo()), puntualidadDe(base));
+    }
+
+    /** Puntualidad histórica de la línea; null si no hay tiempo real que la alimente. */
+    public HistorialRetrasos.PuntualidadDTO puntualidad(String idLinea) {
+        Red red = horarios.red();
+        Integer idx = red.linea(idLinea);
+        if (idx == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Línea no encontrada: " + idLinea);
+        return historial.puntualidad(AvisosService.claveFamilia(red.linea[idx].operador(), red.linea[idx].codigo()));
+    }
+
+    private HistorialRetrasos.PuntualidadDTO puntualidadDe(Red.LineaInfo li) {
+        HistorialRetrasos.PuntualidadDTO p = historial.puntualidad(AvisosService.claveFamilia(li.operador(), li.codigo()));
+        return p.viajes() == 0 ? null : p;
     }
 
     private static Map<String, List<Red.LineaInfo>> agrupar(Red red) {

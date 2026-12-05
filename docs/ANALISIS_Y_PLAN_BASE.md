@@ -11,7 +11,7 @@
 
 ## 0. Estado de la implementación (diciembre 2026)
 
-Las fases 0 a 3 y la base de la fase 4 están hechas en la rama `claude/mobility-app-madrid-analysis-qk6cyd`, sin conectar ninguna API de pago ni con clave.
+Las fases 0 a 3, la base de la fase 4 y el mapa están hechos en la rama `claude/mobility-app-madrid-analysis-qk6cyd`, sin conectar ninguna API de pago ni con clave.
 
 ### Hecho
 
@@ -22,6 +22,7 @@ Las fases 0 a 3 y la base de la fase 4 están hechas en la rama `claude/mobility
 | 2. Panel de llegadas | Horario en memoria por día de servicio (con frecuencias y servicios pasada la medianoche). Retrasos y cancelaciones de Renfe GTFS-RT por tren y parada. Panel tipo Adif con la fuente de cada dato. Respaldo automático cuando un GTFS ha caducado. Interfaz `FuenteLlegadas`, lista para enchufar EMT o CRTM en vivo. `/avisos`, `/estado` |
 | 3. Planificador | RAPTOR propio en memoria: transbordos andando, acceso y egreso a pie desde coordenadas, tiempo real y modo ByPass (penaliza las líneas con retrasos, evita las cortadas y compara con la ruta sin avisos). Etiquetas RECOMENDADA, BYPASS, MAS_RAPIDA y MENOS_TRANSBORDOS. `/viajes`. `/rutas/buscar` y `/rutas/estado-habituales` ya lo usan |
 | 4. Comunidad (base) | **Chat por línea** con actualizaciones en vivo (SSE): un chat por familia de línea, mensajes que caducan a las 6 h, límites de envío, filtro de enlaces y teléfonos, denuncias y moderadores, nivel de confianza del autor y avisos de la línea en la misma pantalla. **Favoritos**: paradas con sus llegadas y rutas guardadas con su estado ByPass (OK, avisos, retrasos o alterada con alternativa). Migración `V3` |
+| 4b. Mapa, datos y salud | **Trazado real** de las líneas (`shapes.txt`, `V4`) en `/viajes` y `/lineas/{id}`. `/paradas/en-zona` para el mapa. **Web de pruebas** mobile-first con mapa vectorial (MapLibre + OpenFreeMap) en `/`. **Avisos automáticos desde el chat** (varios viajeros en pocos minutos = posible incidencia). **Historial de retrasos** de Cercanías (`V5`) y `/lineas/{id}/puntualidad` ("suele ir con X min"). `/estado/salud`, `HEALTHCHECK` en Docker y CI en GitHub Actions |
 
 ### Decisiones tomadas (y por qué)
 
@@ -43,6 +44,9 @@ Las fases 0 a 3 y la base de la fase 4 están hechas en la rama `claude/mobility
 3. **Seguridad antes de publicar**: la checklist del final de la sección 4.
 4. **Notificaciones push** para las rutas guardadas: crear el proyecto de Firebase (FCM). El estado de cada ruta ya se calcula; falta mandarlo al móvil.
 5. **Moderadores**: decidir quién lo es y darle el rol `MODERADOR` en la tabla `usuario`.
+6. **El mapa de la app**: el código de la app móvil no está en este repo. Si lo añades a la sesión, se cambia su mapa por uno como el de la web de pruebas.
+
+La hoja de ruta completa está en [`ROADMAP.md`](ROADMAP.md).
 
 ---
 

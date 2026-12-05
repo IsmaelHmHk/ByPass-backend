@@ -2,6 +2,7 @@ package com.bypass.backend.avisos;
 
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.github.benmanes.caffeine.cache.LoadingCache;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
@@ -28,8 +29,16 @@ public class AvisosService {
     private final JdbcTemplate jdbc;
     private final LoadingCache<String, List<Aviso>> cache;
 
-    public AvisosService(JdbcTemplate jdbc) {
+    /** Viajeros distintos escribiendo en el chat de una línea para generar un aviso automático (0 = apagado). */
+    private final int usuariosChat;
+    private final int minutosChat;
+
+    public AvisosService(JdbcTemplate jdbc,
+                         @Value("${app.chat.usuarios-para-aviso:3}") int usuariosChat,
+                         @Value("${app.chat.minutos-para-aviso:15}") int minutosChat) {
         this.jdbc = jdbc;
+        this.usuariosChat = usuariosChat;
+        this.minutosChat = minutosChat;
         this.cache = Caffeine.newBuilder()
                 .expireAfterWrite(Duration.ofSeconds(30))
                 .build(k -> cargar());
@@ -78,6 +87,50 @@ public class AvisosService {
     }
 
     private List<Aviso> cargar() {
+        List<Aviso> res = new ArrayList<>(reportes());
+        try {
+            res.addAll(desdeChat());
+        } catch (Exception e) {
+            // El chat es un extra: si falla, siguen valiendo los reportes
+        }
+        return res;
+    }
+
+    /**
+     * Avisos automáticos por actividad en el chat. Su id es negativo (no son reportes y no se
+     * pueden votar) y caducan solos cuando el chat se calma.
+     */
+    private List<Aviso> desdeChat() {
+        if (usuariosChat <= 0) return List.of();
+        return jdbc.query("""
+                SELECT m.clave_linea, MIN(m.id_linea) AS id_linea, COUNT(DISTINCT m.id_usuario) AS usuarios,
+                       COUNT(*) AS mensajes, MIN(m.creado_en) AS desde, MAX(m.creado_en) AS hasta,
+                       MAX(m.id_mensaje) AS ultimo,
+                       (array_agg(m.texto ORDER BY m.creado_en DESC))[1:30] AS textos,
+                       MODE() WITHIN GROUP (ORDER BY m.id_estacion) AS id_estacion
+                FROM mensaje_linea m
+                JOIN usuario u ON u.id_usuario = m.id_usuario
+                WHERE NOT m.oculto AND u.email <> ?
+                  AND m.creado_en > CURRENT_TIMESTAMP - make_interval(mins => ?)
+                GROUP BY m.clave_linea
+                HAVING COUNT(DISTINCT m.id_usuario) >= ?
+                """, (rs, i) -> {
+            String clave = rs.getString("clave_linea");
+            int sep = clave.indexOf('|');
+            List<String> textos = Arrays.asList((String[]) rs.getArray("textos").getArray());
+            ActividadChat.Resultado r = ActividadChat.evaluar(rs.getInt("usuarios"), rs.getInt("mensajes"),
+                    textos, minutosChat, usuariosChat);
+            if (r == null) return null;
+            OffsetDateTime hasta = rs.getObject("hasta", OffsetDateTime.class);
+            return new Aviso(-rs.getLong("ultimo"), rs.getString("id_linea"),
+                    sep >= 0 ? clave.substring(sep + 1) : clave, sep >= 0 ? clave.substring(0, sep) : null,
+                    rs.getString("id_estacion"), "ACTIVIDAD_CHAT", r.gravedad(), r.descripcion(), "CHAT",
+                    "PENDIENTE", 0.5, rs.getObject("desde", OffsetDateTime.class),
+                    hasta.plusMinutes(minutosChat));
+        }, EMAIL_SISTEMA, minutosChat, usuariosChat).stream().filter(Objects::nonNull).toList();
+    }
+
+    private List<Aviso> reportes() {
         return jdbc.query("""
                 SELECT r.id_reporte, r.id_linea, l.codigo_corto, l.operador, r.id_estacion, r.tipo_incidencia,
                        r.descripcion, r.estado_verificacion, r.peso_confianza, r.creado_en, r.expira_en,
