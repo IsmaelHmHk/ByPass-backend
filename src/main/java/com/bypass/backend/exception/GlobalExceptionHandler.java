@@ -54,6 +54,13 @@ public class GlobalExceptionHandler {
         return buildResponse(HttpStatus.FORBIDDEN, "No tienes permisos para realizar esta acción.");
     }
 
+    /** Chat en vivo (SSE): el cliente ha cerrado la conexión o ha caducado. No es un error. */
+    @ExceptionHandler({org.springframework.web.context.request.async.AsyncRequestNotUsableException.class,
+            org.springframework.web.context.request.async.AsyncRequestTimeoutException.class})
+    public void conexionCerrada() {
+        // Nada que responder: la conexión ya no existe
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<?> handleUnexpected(Exception ex) {
         log.error("Error interno no controlado", ex);

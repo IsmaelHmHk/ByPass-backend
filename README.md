@@ -8,6 +8,8 @@ Backend de **ByPass**, la app para moverse por la Comunidad de Madrid con todos 
 | "¿Cuánto le queda a mi tren o bus?" | Panel de llegadas **tipo Adif** para cualquier parada, con los minutos por línea y destino | `GET /api/v1/paradas/{id}/llegadas` |
 | "¿Qué pasa en la C4 o en la L5?" | Avisos oficiales y de la comunidad por línea | `GET /api/v1/avisos` |
 | "¿Qué hay cerca?" / "Busca Gaspar" | Paradas cercanas y buscador de paradas y líneas | `/paradas/cercanas`, `/buscar` |
+| "Ojo, la L5 va fatal" | **Chat por línea** en vivo, con moderación por denuncias | `/lineas/{id}/chat` |
+| "¿Cómo va mi ruta de casa al curro?" | **Favoritos**: mis paradas con sus llegadas y mis rutas con su estado (y la alternativa si hay incidencia) | `/favoritos/...` |
 
 El análisis y el plan completos están en [`docs/ANALISIS_Y_PLAN_BASE.md`](docs/ANALISIS_Y_PLAN_BASE.md).
 
@@ -20,12 +22,14 @@ El análisis y el plan completos están en [`docs/ANALISIS_Y_PLAN_BASE.md`](docs
 - Planificador de rutas con transbordos a pie, tiempo real de Renfe y modo ByPass.
 - Tiempo real de **Renfe Cercanías**: retrasos y cancelaciones por tren y parada, y avisos oficiales.
 - Reportes de incidencias de la comunidad, con votos, que afectan a paneles y rutas.
+- Chat por línea con actualizaciones en vivo (SSE), límites de envío, filtro de enlaces y teléfonos, y moderación por denuncias.
+- Paradas favoritas y rutas guardadas, con su estado al momento (OK, avisos, retrasos o alterada con alternativa ByPass).
 - Cuentas de usuario (anónima, registro y login) con JWT, y el termómetro de ocupación de vagones.
 
 **Todavía no**
 - Tiempo real de **EMT** e **interurbanos**: no hay claves de API. Mientras tanto se muestra el horario programado y el hueco para conectarlos ya existe (ver [Tiempo real](#tiempo-real)).
 - Metro no publica tiempo real abierto: sus horas son estimaciones por frecuencia.
-- Chat por línea (fase 4).
+- Notificaciones push cuando una ruta guardada se altera (falta conectar Firebase o similar; el estado ya se calcula).
 - Endurecer la seguridad antes de publicar (ver [Seguridad](#seguridad)).
 
 **Datos del dump (`bypass.dump`)**: incluye Renfe Cercanías y Metro de Madrid. El GTFS de Metro **caducó el 27/05/2026** y no tiene viajes de la L3; el de Renfe es anterior al tiempo real actual. Hay que reimportarlos (ver [Datos](#datos)).
@@ -159,6 +163,29 @@ Para saber si un GTFS ha caducado, consulta `GET /api/v1/estado`. Si ha caducado
   - **Un reporte sin confirmar nunca bloquea una línea.**
 - Los avisos de una línea afectan a todas sus variantes: un aviso en la C4 afecta a la C4a y a la C4b.
 
+### Chat por línea (`comunidad/ChatLineaService`, `comunidad/ChatEnVivo`)
+- Un chat por **familia de línea**: la C4, la C4a y la C4b comparten conversación.
+- Los mensajes caducan a las **6 h**: el chat es para "lo que está pasando ahora". Una semana después se borran de la base de datos.
+- Al abrir el chat de una línea se ven también sus **avisos activos**, cuántos mensajes ha habido en la última hora y cuánta gente lo tiene abierto.
+- Tiempo real con **Server-Sent Events** (`/chat/en-vivo`): eventos `mensaje` (nuevo) y `oculto` (retirado), más un latido cada 25 s.
+- Reglas:
+  - entre 3 y 280 caracteres;
+  - sin enlaces ni teléfonos;
+  - los gritos en mayúsculas se pasan a minúsculas;
+  - 10 s entre mensajes, 8 cada 10 min, y no se puede repetir el mismo texto en 30 min;
+  - las cuentas con confianza muy baja (por reportes falsos) no pueden escribir.
+- Moderación: un mensaje se retira con 3 denuncias de usuarios distintos, con la denuncia de un moderador, o si lo borra su autor.
+- Cada mensaje muestra el **nivel del autor** según su historial de reportes: `OFICIAL`, `MODERADOR`, `MUY_FIABLE`, `FIABLE` o `VIAJERO`.
+
+### Favoritos (`favoritos/FavoritosService`)
+- **Mis paradas** (hasta 20, con alias como "Curro"): cada una con sus próximas llegadas y avisos.
+- **Mis rutas** (hasta 10): origen y destino (coordenadas o parada), hora habitual y días de uso.
+- `GET /favoritos/rutas/estado` calcula cada ruta con el planificador. Si la hora habitual cae en las próximas 3 h, se consulta para esa hora. Si no, para ahora.
+  - `OK`: todo normal, y te dice a qué hora salir.
+  - `AVISO` o `RETRASOS`: avisos en alguna línea, o un retraso en vivo de 5 min o más.
+  - `ALTERADO`: incidencia grave. Si hay alternativa, viene en `recomendada` y la de siempre en `habitual`.
+  - `SIN_SERVICIO` o `SIN_DATOS`: no hay servicio, o la ruta no se ha podido calcular.
+
 ---
 
 ## API
@@ -205,6 +232,28 @@ Ejemplo de una llegada:
 | `POST /trenes/{idTren}/vagones/reportar` | Con sesión | Reportar la ocupación de un vagón |
 | `GET /trenes/linea/{idLinea}` | Con sesión | Trenes activos de una línea |
 
+### Chat por línea
+
+| Método y ruta | Acceso | Qué hace |
+|---|---|---|
+| `GET /lineas/{idLinea}/chat?antesDe=&limite=30` | Público | Mensajes recientes (los más nuevos primero; `antesDe` = id para cargar más), avisos de la línea y actividad |
+| `GET /lineas/{idLinea}/chat/en-vivo` | Público | Server-Sent Events: `mensaje`, `oculto` |
+| `POST /lineas/{idLinea}/chat` | Con sesión | Escribir: `{"texto": "...", "idParada": "opcional"}` |
+| `POST /chat/mensajes/{id}/denunciar` | Con sesión | `{"motivo": "SPAM" \| "OFENSIVO" \| "FALSO" \| "DATOS_PERSONALES" \| "OTRO"}` |
+| `DELETE /chat/mensajes/{id}` | Con sesión | Borrar el propio (o cualquiera, si eres moderador) |
+
+### Favoritos (con sesión; vale la anónima)
+
+| Método y ruta | Qué hace |
+|---|---|
+| `GET /favoritos/paradas?llegadas=true` | Mis paradas con sus próximas llegadas |
+| `PUT /favoritos/paradas/{idParada}` | Guardar (cuerpo opcional `{"alias": "Curro"}`) |
+| `DELETE /favoritos/paradas/{idParada}` | Quitar |
+| `GET /favoritos/rutas` | Mis rutas |
+| `POST /favoritos/rutas` | `{"nombre": "Casa → Curro", "desde": "40.236,-3.768", "hasta": "madrid_renfe_18101", "horaHabitual": "07:30", "dias": ["LUN","MAR","MIE","JUE","VIE"], "soloAccesible": false}` |
+| `PUT /favoritos/rutas/{id}`, `DELETE /favoritos/rutas/{id}` | Cambiar o borrar |
+| `GET /favoritos/rutas/estado` | Estado de todas mis rutas ahora mismo |
+
 ### Compatibilidad (primeras versiones de la app)
 
 | Método y ruta | Notas |
@@ -234,6 +283,7 @@ Migraciones en `src/main/resources/db/migration`:
   - arregla los acentos rotos de `intercambiador_enlace`;
   - añade índices;
   - borra `alternativa_ruta`.
+- `V3__comunidad_y_favoritos.sql`: chat por línea, denuncias, paradas favoritas y rutas guardadas.
 
 | Tabla | Contenido |
 |---|---|
@@ -247,6 +297,8 @@ Migraciones en `src/main/resources/db/migration`:
 | `ocupacion_vagon` | Termómetro de vagones |
 | `usuario`, `refresh_token` | Cuentas y sesiones |
 | `log_analitica_operador` | Analítica para operadores |
+| `mensaje_linea`, `denuncia_mensaje` | Chat por línea y sus denuncias |
+| `parada_favorita`, `ruta_guardada` | Favoritos de cada usuario |
 
 ---
 
@@ -258,6 +310,8 @@ src/main/java/com/bypass/backend/
 ├── horario/        Red en memoria, horario por día y su carga desde la BD
 ├── paradas/        Agrupación de paradas, búsqueda, cercanas y líneas
 ├── llegadas/       Panel de llegadas y la interfaz FuenteLlegadas
+├── comunidad/      Chat por línea: mensajes, filtro, denuncias y conexiones en vivo
+├── favoritos/      Paradas favoritas y rutas guardadas con su estado
 ├── planificador/   RAPTOR y el servicio /viajes con el modo ByPass
 ├── avisos/         Avisos oficiales y de la comunidad, con gravedad
 ├── tiemporeal/     Estado en vivo de los trenes
@@ -288,6 +342,9 @@ docs/                      Análisis y plan
 | `app.planificador.radio-acceso-m` | `900` | Paradas candidatas desde una coordenada |
 | `app.planificador.max-transbordos` | `3` | Transbordos por defecto |
 | `app.planificador.velocidad-pie`, `factor-rodeo` | `1.2` m/s, `1.3` | Cálculo de tiempos andando |
+| `app.chat.horas-vida` | `6` | Horas que se ve un mensaje |
+| `app.chat.segundos-entre-mensajes`, `max-por-10-min` | `10`, `8` | Límites de envío |
+| `app.chat.denuncias-para-ocultar` | `3` | Denuncias para retirar un mensaje |
 
 ---
 
@@ -304,6 +361,8 @@ docs/                      Análisis y plan
 | `LlegadasServiceTest` | Panel agrupado por sitio, retraso por tren, trenes suprimidos y servicios pasada la medianoche |
 | `AvisosServiceTest` | Gravedad y familias de línea (C4 → C4a/C4b) |
 | `TextoTest` | Normalización de nombres y distancias |
+| `FiltroMensajesTest` | Enlaces, teléfonos, longitud, gritos y nivel del autor en el chat |
+| `FavoritosServiceTest` | Estado de una ruta guardada (OK, avisos, retrasos, alterada con y sin alternativa), hora de consulta y días |
 | `BackendApplicationTests` | Que la aplicación arranca |
 
 ---
@@ -325,5 +384,6 @@ Antes de publicar, hay que pasar la checklist de `docs/ANALISIS_Y_PLAN_BASE.md` 
 
 1. Reimportar los GTFS actuales (Metro caducado, L3 sin viajes, Renfe desfasado).
 2. Claves de EMT MobilityLabs / CRTM → nuevas `FuenteLlegadas` para buses en tiempo real.
-3. Fase 4: chat y comunidad por línea sobre `reporte_incidencia` y los votos.
-4. Checklist de seguridad antes de publicar.
+3. Notificaciones push (Firebase) cuando una ruta guardada pasa a `ALTERADO`.
+4. Que la actividad del chat alimente los avisos: muchos mensajes de usuarios distintos en poco tiempo = posible incidencia.
+5. Checklist de seguridad antes de publicar.

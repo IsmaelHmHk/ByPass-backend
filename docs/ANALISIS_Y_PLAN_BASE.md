@@ -11,7 +11,7 @@
 
 ## 0. Estado de la implementación (diciembre 2026)
 
-Las fases 0 a 3 están hechas en la rama `claude/mobility-app-madrid-analysis-qk6cyd`, sin conectar ninguna API de pago ni con clave.
+Las fases 0 a 3 y la base de la fase 4 están hechas en la rama `claude/mobility-app-madrid-analysis-qk6cyd`, sin conectar ninguna API de pago ni con clave.
 
 ### Hecho
 
@@ -21,6 +21,7 @@ Las fases 0 a 3 están hechas en la rama `claude/mobility-app-madrid-analysis-qk
 | 1. Datos de toda la Comunidad | `estacion` y `linea` con `operador`, `modo`, estación padre, grupo y nombre normalizado. IDs ampliados, que ya no se truncan en silencio. El importador sirve para cualquier operador (Renfe, Metro, ML, EMT, interurbanos) y avisa al resto del backend al terminar. Las paradas del mismo sitio se agrupan solas (Sol = Cercanías + Metro). `/buscar`, `/paradas/cercanas`, `/paradas/{id}`, `/lineas` |
 | 2. Panel de llegadas | Horario en memoria por día de servicio (con frecuencias y servicios pasada la medianoche). Retrasos y cancelaciones de Renfe GTFS-RT por tren y parada. Panel tipo Adif con la fuente de cada dato. Respaldo automático cuando un GTFS ha caducado. Interfaz `FuenteLlegadas`, lista para enchufar EMT o CRTM en vivo. `/avisos`, `/estado` |
 | 3. Planificador | RAPTOR propio en memoria: transbordos andando, acceso y egreso a pie desde coordenadas, tiempo real y modo ByPass (penaliza las líneas con retrasos, evita las cortadas y compara con la ruta sin avisos). Etiquetas RECOMENDADA, BYPASS, MAS_RAPIDA y MENOS_TRANSBORDOS. `/viajes`. `/rutas/buscar` y `/rutas/estado-habituales` ya lo usan |
+| 4. Comunidad (base) | **Chat por línea** con actualizaciones en vivo (SSE): un chat por familia de línea, mensajes que caducan a las 6 h, límites de envío, filtro de enlaces y teléfonos, denuncias y moderadores, nivel de confianza del autor y avisos de la línea en la misma pantalla. **Favoritos**: paradas con sus llegadas y rutas guardadas con su estado ByPass (OK, avisos, retrasos o alterada con alternativa). Migración `V3` |
 
 ### Decisiones tomadas (y por qué)
 
@@ -40,7 +41,8 @@ Las fases 0 a 3 están hechas en la rama `claude/mobility-app-madrid-analysis-qk
 1. **Reimportar los GTFS**: `./scripts/importar-gtfs.sh` con los ZIP del portal de datos abiertos del CRTM (Metro, ML, EMT, interurbanos). Si alguno pide registro, se solicita a `gtfs_crtm@madrid.org`.
 2. **Claves de API, cuando quieras tiempo real de autobuses**: registro en EMT MobilityLabs. Con la clave, se añade una `FuenteLlegadas` y el panel y el planificador la usan sin más cambios.
 3. **Seguridad antes de publicar**: la checklist del final de la sección 4.
-4. **Fase 4**: el chat por línea, cuando decidas arrancarlo.
+4. **Notificaciones push** para las rutas guardadas: crear el proyecto de Firebase (FCM). El estado de cada ruta ya se calcula; falta mandarlo al móvil.
+5. **Moderadores**: decidir quién lo es y darle el rol `MODERADOR` en la tabla `usuario`.
 
 ---
 
@@ -175,7 +177,7 @@ Con esto sobran `EnrutamientoService`, `PlanificadorService`, `alternativa_ruta`
 
 ## 4. Orden de trabajo recomendado
 
-> ✅ Fases 0 a 3 hechas (ver sección 0). Lo que sigue en esta lista es el plan original, como referencia.
+> ✅ Fases 0 a 3 hechas y base de la fase 4 hecha (ver sección 0). Lo que sigue en esta lista es el plan original, como referencia.
 
 **Fase 0: ordenar (1 semana)**
 1. Flyway con el esquema real y borrar el `schema.sql` roto.

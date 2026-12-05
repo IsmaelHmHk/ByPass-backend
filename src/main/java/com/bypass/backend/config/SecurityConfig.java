@@ -47,6 +47,7 @@ public class SecurityConfig {
                         .authenticationEntryPoint((request, response, authException) -> {
                             response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
                             response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+                            response.setCharacterEncoding("UTF-8");
                             response.getWriter().write("{\"status\":401,\"error\":\"No autorizado. Inicia sesión.\"}");
                         })
                 )
