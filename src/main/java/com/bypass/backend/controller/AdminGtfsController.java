@@ -22,7 +22,7 @@ public class AdminGtfsController {
             @RequestParam(defaultValue = "madrid_renfe_") String prefijo,
             @RequestParam(defaultValue = "RENFE_CERCANIAS") String operador,
             @RequestParam(defaultValue = "MADRID") String nucleo,
-            @RequestParam(defaultValue = "10") String filtroRoutePrefix) throws Exception {
+            @RequestParam(required = false) String filtroRoutePrefix) throws Exception {
 
         if (file.isEmpty()) {
             return ResponseEntity.badRequest().body(Map.of("error", "El archivo ZIP GTFS está vacío"));
@@ -33,7 +33,7 @@ public class AdminGtfsController {
                 prefijo,
                 operador,
                 nucleo,
-                filtroRoutePrefix
+                filtroPorDefecto(prefijo, filtroRoutePrefix)
         );
         return ResponseEntity.ok(resumen);
     }
@@ -42,7 +42,7 @@ public class AdminGtfsController {
     public ResponseEntity<?> importarHorariosGtfs(
             @RequestParam("file") MultipartFile file,
             @RequestParam(defaultValue = "madrid_renfe_") String prefijo,
-            @RequestParam(defaultValue = "10") String filtroRoutePrefix) throws Exception {
+            @RequestParam(required = false) String filtroRoutePrefix) throws Exception {
 
         if (file.isEmpty()) {
             return ResponseEntity.badRequest().body(Map.of("error", "El archivo ZIP GTFS está vacío"));
@@ -51,8 +51,17 @@ public class AdminGtfsController {
         Map<String, Integer> resumen = importerService.importarHorarios(
                 file.getInputStream(),
                 prefijo,
-                filtroRoutePrefix
+                filtroPorDefecto(prefijo, filtroRoutePrefix)
         );
         return ResponseEntity.ok(resumen);
+    }
+
+    /**
+     * Filtro de route_id. Si no se manda: "10" para Renfe (el GTFS de Renfe trae toda España y
+     * el núcleo de Madrid empieza por 10) y ninguno para el resto. Vacío = sin filtro.
+     */
+    static String filtroPorDefecto(String prefijo, String filtro) {
+        if (filtro != null) return filtro.isBlank() ? null : filtro.trim();
+        return prefijo != null && prefijo.contains("renfe") ? "10" : null;
     }
 }

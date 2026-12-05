@@ -2,6 +2,7 @@ package com.bypass.backend.service;
 
 import com.bypass.backend.entity.*;
 import com.bypass.backend.repository.*;
+import com.bypass.backend.tiemporeal.EstadoTiempoReal;
 import com.google.transit.realtime.GtfsRealtime.*;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
@@ -28,13 +29,14 @@ public class GtfsRtSyncService {
 
     private static final Logger log = LoggerFactory.getLogger(GtfsRtSyncService.class);
     private static final String EMAIL_SISTEMA_RT = "sistema_gtfsrt@bypass.local";
+    private static final String PREFIJO_RENFE = "madrid_renfe_";
 
     private final LineaRepository lineaRepo;
     private final EstacionRepository estacionRepo;
     private final TrenRepository trenRepo;
-    private final OcupacionVagonRepository vagonRepo;
     private final ReporteIncidenciaRepository reporteRepo;
     private final UsuarioRepository usuarioRepo;
+    private final EstadoTiempoReal estadoTiempoReal;
 
     @Value("${app.gtfsrt.enabled:true}")
     private boolean enabled;
@@ -81,9 +83,24 @@ public class GtfsRtSyncService {
                 String idTren = sanitizarId(tripIdRaw);
                 int retrasoSeg = tu.hasDelay() ? tu.getDelay() : extraerMaxDelayParadas(tu);
                 int retrasoMin = Math.max(0, Math.round(retrasoSeg / 60.0f));
+                boolean cancelado = tu.getTrip().getScheduleRelationship()
+                        == TripDescriptor.ScheduleRelationship.CANCELED;
 
-                String estado = retrasoMin >= 15 ? "DETENIDO"
-                        : (retrasoMin >= 4 ? "RETRASADO" : "EN_HORA");
+                // Estado por viaje y por parada, para casarlo con el horario (panel de llegadas y planificador)
+                Map<String, Integer> porParada = new HashMap<>();
+                for (TripUpdate.StopTimeUpdate stu : tu.getStopTimeUpdateList()) {
+                    if (!stu.hasStopId()) continue;
+                    if (stu.hasDeparture() && stu.getDeparture().hasDelay()) {
+                        porParada.put(PREFIJO_RENFE + stu.getStopId(), stu.getDeparture().getDelay());
+                    } else if (stu.hasArrival() && stu.getArrival().hasDelay()) {
+                        porParada.put(PREFIJO_RENFE + stu.getStopId(), stu.getArrival().getDelay());
+                    }
+                }
+                estadoTiempoReal.actualizar(PREFIJO_RENFE + tripIdRaw, new EstadoTiempoReal.ViajeEnVivo(
+                        Math.max(0, retrasoSeg), cancelado, porParada, java.time.Instant.now()));
+
+                // "DETENIDO" ya no se deduce de un retraso grande: solo se sabe si el operador lo dice
+                String estado = cancelado ? "SUPRIMIDO" : (retrasoMin >= 4 ? "RETRASADO" : "EN_HORA");
 
                 Tren tren = trenRepo.findById(idTren).orElseGet(() -> Tren.builder()
                         .idTren(idTren)
@@ -96,12 +113,11 @@ public class GtfsRtSyncService {
                 tren.setEstado(estado);
                 tren.setMinutosRetraso(retrasoMin);
                 tren.setUltimaActualizacion(OffsetDateTime.now());
-                Tren guardado = trenRepo.save(tren);
-
-                inicializarVagonesSiNoExisten(guardado);
+                trenRepo.save(tren);
                 actualizados++;
             }
 
+            estadoTiempoReal.marcarSincronizado();
             log.info("GTFS-RT TripUpdates Madrid: {} trenes activos sincronizados (total entidades feed: {})",
                     actualizados, feed.getEntityCount());
         } catch (Exception ex) {
@@ -307,22 +323,8 @@ public class GtfsRtSyncService {
                 .orElse(0);
     }
 
-    private void inicializarVagonesSiNoExisten(Tren tren) {
-        if (!vagonRepo.findByTrenIdTrenOrderByNumeroVagonAsc(tren.getIdTren()).isEmpty()) {
-            return;
-        }
-        for (int i = 1; i <= tren.getNumVagones(); i++) {
-            vagonRepo.save(OcupacionVagon.builder()
-                    .tren(tren)
-                    .numeroVagon(i)
-                    .nivelSaturacion("SIN_DATOS")
-                    .scorePonderado(BigDecimal.ZERO)
-                    .build());
-        }
-    }
-
     private String sanitizarId(String raw) {
         String limpio = raw.replaceAll("[^A-Za-z0-9_-]", "_");
-        return limpio.length() > 50 ? limpio.substring(0, 50) : limpio;
+        return limpio.length() > 128 ? limpio.substring(0, 128) : limpio;
     }
 }

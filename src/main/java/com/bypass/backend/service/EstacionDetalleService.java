@@ -32,16 +32,17 @@ public class EstacionDetalleService {
         Map<String, Object> est = estaciones.get(0);
         String nombre = String.valueOf(est.get("nombre"));
         boolean pmr = Boolean.TRUE.equals(est.get("accesible_pmr"));
-        String operador = idEstacion.startsWith("madrid_metro_") ? "METRO_MADRID" : "RENFE_CERCANIAS";
+        String operador = jdbcTemplate.queryForObject(
+                "SELECT operador FROM estacion WHERE id_estacion = ?", String.class, idEstacion);
 
         // Líneas distintas que pasan por esta estación
         String sqlLineas = """
-            SELECT DISTINCT l.id_linea, l.codigo_corto, l.nombre_largo
+            SELECT DISTINCT ON (l.codigo_corto) l.id_linea, l.codigo_corto, l.nombre_largo
             FROM gtfs_stop_time st
             JOIN gtfs_trip t ON t.trip_id = st.trip_id
             JOIN linea l ON l.id_linea = t.id_linea
             WHERE st.id_estacion = ?
-            ORDER BY l.codigo_corto ASC
+            ORDER BY l.codigo_corto ASC, l.id_linea ASC
             """;
 
         List<LineaEstadoDTO> lineas = jdbcTemplate.query(sqlLineas, (rs, rowNum) ->

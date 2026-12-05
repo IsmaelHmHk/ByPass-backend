@@ -12,14 +12,14 @@ import java.time.OffsetDateTime;
 public class Tren {
 
     @Id
-    @Column(name = "id_tren", length = 50)
+    @Column(name = "id_tren", length = 128)
     private String idTren;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "id_linea", nullable = false)
     private Linea linea;
 
-    @Column(nullable = false, length = 120)
+    @Column(nullable = false, length = 200)
     private String destino;
 
     @Column(name = "num_vagones", nullable = false)

@@ -1,6 +1,10 @@
 package com.bypass.backend.service;
 
+import com.bypass.backend.horario.GtfsImportadoEvent;
+import com.bypass.backend.util.Modos;
+import com.bypass.backend.util.Texto;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -25,6 +29,7 @@ import java.util.zip.ZipInputStream;
 public class GtfsStaticImporterService {
 
     private final JdbcTemplate jdbcTemplate;
+    private final ApplicationEventPublisher eventos;
     private static final int BATCH_SIZE = 2000;
     private static final DateTimeFormatter GTFS_DATE = DateTimeFormatter.ofPattern("yyyyMMdd");
 
@@ -43,11 +48,12 @@ public class GtfsStaticImporterService {
         Set<String> rutasValidas = procesarRoutes(archivos.get("routes.txt"), prefijo, operador, filtroRouteIdPrefix);
         Set<String> tripsValidos = extraerTripsValidos(archivos.get("trips.txt"), rutasValidas);
         Set<String> stopsValidos = extraerStopsValidos(archivos.get("stop_times.txt"), tripsValidos);
-        int paradasImportadas = procesarStops(archivos.get("stops.txt"), prefijo, nucleo, stopsValidos);
+        int paradasImportadas = procesarStops(archivos.get("stops.txt"), prefijo, nucleo, operador, stopsValidos);
         procesarLineaEstacion(archivos.get("trips.txt"), archivos.get("stop_times.txt"), rutasValidas, prefijo);
 
         log.info("GTFS estático [{} - {}] importado: {} paradas, {} líneas",
                 nucleo, prefijo, paradasImportadas, rutasValidas.size());
+        eventos.publishEvent(new GtfsImportadoEvent(prefijo));
 
         return Map.of(
                 "paradasImportadas", paradasImportadas,
@@ -79,6 +85,7 @@ public class GtfsStaticImporterService {
 
         log.info("GTFS horarios [{}] importados: {} trips, {} stop_times, {} frecuencias, {} excepciones",
                 prefijo, tripsImportados, stopTimesImportados, frecuenciasImportadas, excepcionesImportadas);
+        eventos.publishEvent(new GtfsImportadoEvent(prefijo));
 
         return Map.of(
                 "tripsImportados", tripsImportados,
@@ -177,11 +184,11 @@ public class GtfsStaticImporterService {
                 tripToRouteOut.put(rawTrip, rawRoute);
                 servicesUsadosOut.add(rawService);
 
-                String tripId = limitar(prefijo + rawTrip, 80);
-                String idLinea = limitar(prefijo + rawRoute, 32);
-                String serviceId = limitar(prefijo + rawService, 64);
+                String tripId = id(prefijo, rawTrip, 128);
+                String idLinea = id(prefijo, rawRoute, 64);
+                String serviceId = id(prefijo, rawService, 128);
                 String headsign = (idxHeadsign >= 0 && idxHeadsign < f.size() && !f.get(idxHeadsign).isBlank())
-                        ? limitar(f.get(idxHeadsign).trim(), 120)
+                        ? limitar(f.get(idxHeadsign).trim(), 200)
                         : null;
                 short dir = 0;
                 if (idxDir >= 0 && idxDir < f.size() && !f.get(idxDir).isBlank()) {
@@ -249,7 +256,7 @@ public class GtfsStaticImporterService {
                 LocalDate end = LocalDate.parse(f.get(idxEnd).trim(), GTFS_DATE);
 
                 batch.add(new Object[]{
-                        limitar(prefijo + rawSvc, 64),
+                        id(prefijo, rawSvc, 128),
                         esUno(f, idxMon), esUno(f, idxTue), esUno(f, idxWed),
                         esUno(f, idxThu), esUno(f, idxFri), esUno(f, idxSat), esUno(f, idxSun),
                         Date.valueOf(start), Date.valueOf(end)
@@ -301,7 +308,7 @@ public class GtfsStaticImporterService {
                 LocalDate fecha = LocalDate.parse(f.get(idxDate).trim(), GTFS_DATE);
                 short exType = Short.parseShort(f.get(idxType).trim());
 
-                batch.add(new Object[]{limitar(prefijo + rawSvc, 64), Date.valueOf(fecha), exType});
+                batch.add(new Object[]{id(prefijo, rawSvc, 128), Date.valueOf(fecha), exType});
                 total++;
                 if (batch.size() >= BATCH_SIZE) {
                     jdbcTemplate.batchUpdate(sql, batch);
@@ -357,8 +364,8 @@ public class GtfsStaticImporterService {
                 if (depSec < 0) continue;
 
                 int seq = Integer.parseInt(f.get(idxSeq).trim());
-                String tripId = limitar(prefijo + rawTrip, 80);
-                String idEstacion = limitar(prefijo + f.get(idxStop).trim(), 32);
+                String tripId = id(prefijo, rawTrip, 128);
+                String idEstacion = id(prefijo, f.get(idxStop).trim(), 64);
 
                 batch.add(new Object[]{tripId, idEstacion, seq, arrSec, depSec});
                 total++;
@@ -412,7 +419,7 @@ public class GtfsStaticImporterService {
                 int headway = Integer.parseInt(f.get(idxHeadway).trim());
                 if (startSec < 0 || endSec < 0 || headway <= 0) continue;
 
-                batch.add(new Object[]{limitar(prefijo + rawTrip, 80), startSec, endSec, headway});
+                batch.add(new Object[]{id(prefijo, rawTrip, 128), startSec, endSec, headway});
                 total++;
                 if (batch.size() >= BATCH_SIZE) {
                     jdbcTemplate.batchUpdate(sql, batch);
@@ -457,15 +464,19 @@ public class GtfsStaticImporterService {
         int idxShort = cols.getOrDefault("route_short_name", -1);
         int idxLong = cols.getOrDefault("route_long_name", -1);
         int idxColor = cols.getOrDefault("route_color", -1);
+        int idxTextColor = cols.getOrDefault("route_text_color", -1);
+        int idxType = cols.getOrDefault("route_type", -1);
 
         String sql = """
-            INSERT INTO linea (id_linea, codigo_corto, nombre_largo, operador, color_hex)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO linea (id_linea, codigo_corto, nombre_largo, operador, color_hex, modo, color_texto)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (id_linea) DO UPDATE SET
                 codigo_corto = EXCLUDED.codigo_corto,
                 nombre_largo = EXCLUDED.nombre_largo,
                 operador = EXCLUDED.operador,
-                color_hex = EXCLUDED.color_hex
+                color_hex = EXCLUDED.color_hex,
+                modo = EXCLUDED.modo,
+                color_texto = EXCLUDED.color_texto
             """;
 
         List<Object[]> batch = new ArrayList<>(BATCH_SIZE);
@@ -485,12 +496,12 @@ public class GtfsStaticImporterService {
 
             rutasValidas.add(rawId);
 
-            String idLinea = limitar(prefijo + rawId, 32);
+            String idLinea = id(prefijo, rawId, 64);
             String shortName = (idxShort >= 0 && idxShort < f.size() && !f.get(idxShort).isBlank())
-                    ? limitar(f.get(idxShort).trim(), 20)
-                    : limitar(rawId, 20);
+                    ? limitar(f.get(idxShort).trim(), 32)
+                    : limitar(rawId, 32);
             String longName = (idxLong >= 0 && idxLong < f.size() && !f.get(idxLong).isBlank())
-                    ? limitar(f.get(idxLong).trim(), 150)
+                    ? limitar(f.get(idxLong).trim().replaceAll("\\s+", " "), 200)
                     : shortName;
 
             String colorHex = "#E60000";
@@ -501,7 +512,20 @@ public class GtfsStaticImporterService {
                 }
             }
 
-            batch.add(new Object[]{idLinea, shortName, longName, operador, colorHex});
+            String colorTexto = "#FFFFFF";
+            if (idxTextColor >= 0 && idxTextColor < f.size()) {
+                String raw = f.get(idxTextColor).trim().replace("#", "");
+                if (raw.matches("^[0-9A-Fa-f]{6}$")) {
+                    colorTexto = "#" + raw.toUpperCase();
+                }
+            }
+            Integer routeType = null;
+            if (idxType >= 0 && idxType < f.size()) {
+                try { routeType = Integer.parseInt(f.get(idxType).trim()); } catch (NumberFormatException ignored) {}
+            }
+
+            batch.add(new Object[]{idLinea, shortName, longName, operador, colorHex,
+                    Modos.desdeOperador(operador, routeType), colorTexto});
             if (batch.size() >= BATCH_SIZE) {
                 jdbcTemplate.batchUpdate(sql, batch);
                 batch.clear();
@@ -564,7 +588,7 @@ public class GtfsStaticImporterService {
         return stopsValidos;
     }
 
-    private int procesarStops(byte[] data, String prefijo, String nucleo, Set<String> stopsValidos) throws Exception {
+    private int procesarStops(byte[] data, String prefijo, String nucleo, String operador, Set<String> stopsValidos) throws Exception {
         if (data == null) return 0;
 
         BufferedReader reader = new BufferedReader(new InputStreamReader(new ByteArrayInputStream(data), StandardCharsets.UTF_8));
@@ -578,17 +602,24 @@ public class GtfsStaticImporterService {
         int idxLat = cols.getOrDefault("stop_lat", -1);
         int idxLon = cols.getOrDefault("stop_lon", -1);
         int idxWheelchair = cols.getOrDefault("wheelchair_boarding", -1);
+        int idxParent = cols.getOrDefault("parent_station", -1);
+        String modo = Modos.desdeOperador(operador, null);
 
         String sql = """
-            INSERT INTO estacion (id_estacion, codigo_parada, nombre, latitud, longitud, nucleo, accesible_pmr)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO estacion (id_estacion, codigo_parada, nombre, latitud, longitud, nucleo, accesible_pmr,
+                                  operador, modo, id_estacion_padre, nombre_normalizado)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (id_estacion) DO UPDATE SET
                 codigo_parada = EXCLUDED.codigo_parada,
                 nombre = EXCLUDED.nombre,
                 latitud = EXCLUDED.latitud,
                 longitud = EXCLUDED.longitud,
                 nucleo = EXCLUDED.nucleo,
-                accesible_pmr = EXCLUDED.accesible_pmr
+                accesible_pmr = EXCLUDED.accesible_pmr,
+                operador = EXCLUDED.operador,
+                modo = EXCLUDED.modo,
+                id_estacion_padre = EXCLUDED.id_estacion_padre,
+                nombre_normalizado = EXCLUDED.nombre_normalizado
             """;
 
         List<Object[]> batch = new ArrayList<>(BATCH_SIZE);
@@ -605,15 +636,20 @@ public class GtfsStaticImporterService {
             String rawId = f.get(idxId).trim();
             if (rawId.isEmpty()) continue;
 
-            if (!stopsValidos.isEmpty() && !stopsValidos.contains(rawId)) {
+            // Solo paradas por las que pasa alguna línea importada (antes, si el filtro no
+            // dejaba ninguna línea, se importaban TODAS las paradas del feed)
+            if (!stopsValidos.contains(rawId)) {
                 continue;
             }
 
-            String idEstacion = limitar(prefijo + rawId, 32);
+            String idEstacion = id(prefijo, rawId, 64);
             String codigoParada = (idxCode >= 0 && idxCode < f.size() && !f.get(idxCode).isBlank())
-                    ? limitar(f.get(idxCode).trim(), 20)
-                    : limitar(rawId, 20);
-            String nombre = limitar(f.get(idxName).trim(), 120);
+                    ? limitar(f.get(idxCode).trim(), 32)
+                    : limitar(rawId, 32);
+            String nombre = limitar(f.get(idxName).trim().replaceAll("\\s+", " "), 160);
+            String padre = (idxParent >= 0 && idxParent < f.size() && !f.get(idxParent).isBlank())
+                    ? id(prefijo, f.get(idxParent).trim(), 64)
+                    : null;
 
             BigDecimal lat;
             BigDecimal lon;
@@ -629,7 +665,8 @@ public class GtfsStaticImporterService {
                 pmr = !"2".equals(f.get(idxWheelchair).trim());
             }
 
-            batch.add(new Object[]{idEstacion, codigoParada, nombre, lat, lon, nucleo, pmr});
+            batch.add(new Object[]{idEstacion, codigoParada, nombre, lat, lon, nucleo, pmr,
+                    operador, modo, padre, limitar(Texto.normalizar(nombre), 160)});
             total++;
 
             if (batch.size() >= BATCH_SIZE) {
@@ -689,8 +726,8 @@ public class GtfsStaticImporterService {
                 String routeId = tripToRoute.get(f.get(idxTrip).trim());
                 if (routeId == null) continue;
 
-                String idLinea = limitar(prefijo + routeId, 32);
-                String idEstacion = limitar(prefijo + f.get(idxStop).trim(), 32);
+                String idLinea = id(prefijo, routeId, 64);
+                String idEstacion = id(prefijo, f.get(idxStop).trim(), 64);
                 String clave = idLinea + "|" + idEstacion;
 
                 int orden = 0;
@@ -742,6 +779,18 @@ public class GtfsStaticImporterService {
         }
         result.add(sb.toString());
         return result;
+    }
+
+    /**
+     * Construye un ID con prefijo de operador. Antes se truncaba en silencio y dos
+     * paradas distintas podían acabar con el mismo ID; ahora falla de forma explícita.
+     */
+    static String id(String prefijo, String raw, int max) {
+        String valor = prefijo + raw;
+        if (valor.length() > max) {
+            throw new IllegalArgumentException("ID GTFS demasiado largo (" + valor.length() + " > " + max + "): " + valor);
+        }
+        return valor;
     }
 
     private String limitar(String s, int max) {

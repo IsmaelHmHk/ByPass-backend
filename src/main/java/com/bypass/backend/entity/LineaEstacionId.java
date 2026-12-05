@@ -11,9 +11,9 @@ import java.io.Serializable;
 @EqualsAndHashCode
 public class LineaEstacionId implements Serializable {
 
-    @Column(name = "id_linea", length = 32)
+    @Column(name = "id_linea", length = 64)
     private String idLinea;
 
-    @Column(name = "id_estacion", length = 32)
+    @Column(name = "id_estacion", length = 64)
     private String idEstacion;
 }

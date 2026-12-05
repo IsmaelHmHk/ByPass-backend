@@ -60,13 +60,20 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> {
                     auth.requestMatchers("/api/v1/catalogo/**",
                             "/api/v1/rutas/**").permitAll();
+                    // Consultas públicas de la app (no requieren cuenta)
+                    auth.requestMatchers(HttpMethod.GET,
+                            "/api/v1/paradas/**",
+                            "/api/v1/buscar",
+                            "/api/v1/lineas/**",
+                            "/api/v1/viajes",
+                            "/api/v1/avisos",
+                            "/api/v1/estado"
+                    ).permitAll();
                     auth.requestMatchers(HttpMethod.POST, "/api/v1/auth/**").permitAll();
                     auth.requestMatchers(HttpMethod.GET,
                             "/api/v1/trenes/*/vagones",
-                            "/api/v1/rutas/alternativas",
                             "/api/v1/incidencias/linea/*",
-                            "/api/v1/catalogo/**",
-                            "/api/v1/rutas/calcular"
+                            "/api/v1/catalogo/**"
                     ).permitAll();
                     if (swaggerEnabled) {
                         auth.requestMatchers(

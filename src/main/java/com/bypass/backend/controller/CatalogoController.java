@@ -7,12 +7,11 @@ import com.bypass.backend.repository.EstacionRepository;
 import com.bypass.backend.repository.LineaEstacionRepository;
 import com.bypass.backend.repository.LineaRepository;
 import com.bypass.backend.service.EstacionDetalleService;
-import com.bypass.backend.service.ProximasSalidasService;
+import com.bypass.backend.paradas.ParadasService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -26,7 +25,7 @@ public class CatalogoController {
     private final LineaRepository lineaRepo;
     private final EstacionRepository estacionRepo;
     private final LineaEstacionRepository lineaEstacionRepo;
-    private final ProximasSalidasService proximasSalidasService;
+    private final ParadasService paradasService;
 
     @GetMapping("/lineas")
     public ResponseEntity<List<LineaDTO>> listarLineas() {
@@ -77,57 +76,34 @@ public class CatalogoController {
         return estacionDetalleService.obtenerDetalle(idEstacion);
     }
 
+    /** Compatibilidad: mismo formato de siempre, calculado con el índice espacial en memoria. */
     @GetMapping("/cercanas")
     public ResponseEntity<?> obtenerParadasCercanas(
             @RequestParam double lat,
             @RequestParam double lon,
             @RequestParam(defaultValue = "2000") double radioMetros) {
 
-        var cercanas = estacionRepo.findAll().stream()
-                .map(est -> {
-                    long dist = Math.round(calcularDistanciaMetros(
-                            lat, lon,
-                            est.getLatitud().doubleValue(),
-                            est.getLongitud().doubleValue()
-                    ));
-                    int minutosPie = (int) Math.max(1, Math.ceil(dist / 80.0));
-                    var lineas = lineaEstacionRepo.findByEstacionIdEstacion(est.getIdEstacion())
-                            .stream()
-                            .map(le -> le.getLinea().getCodigoCorto())
-                            .distinct()
-                            .toList();
-
-                    var proximasSalidas = proximasSalidasService.obtenerProximasSalidas(est.getIdEstacion(), 3);
-
+        var cercanas = paradasService.cercanas(lat, lon, radioMetros, 5, true).stream()
+                .map(sitio -> {
                     Map<String, Object> dto = new LinkedHashMap<>();
-                    dto.put("idEstacion", est.getIdEstacion());
-                    dto.put("codigoParada", est.getCodigoParada() != null ? est.getCodigoParada() : est.getIdEstacion());
-                    dto.put("nombre", est.getNombre());
-                    dto.put("latitud", est.getLatitud());
-                    dto.put("longitud", est.getLongitud());
-                    dto.put("accesiblePmr", est.getAccesiblePmr() != null ? est.getAccesiblePmr() : true);
-                    dto.put("distanciaMetros", dist);
-                    dto.put("minutosCaminando", minutosPie);
-                    dto.put("lineas", lineas);
-                    dto.put("proximasSalidas", proximasSalidas);
+                    dto.put("idEstacion", sitio.idParada());
+                    dto.put("codigoParada", sitio.codigo() != null ? sitio.codigo() : sitio.idParada());
+                    dto.put("nombre", sitio.nombre());
+                    dto.put("latitud", sitio.latitud());
+                    dto.put("longitud", sitio.longitud());
+                    dto.put("accesiblePmr", true);
+                    dto.put("distanciaMetros", sitio.distanciaMetros());
+                    dto.put("minutosCaminando", sitio.minutosAndando());
+                    dto.put("lineas", sitio.lineas().stream().map(l -> l.codigo()).distinct().toList());
+                    dto.put("proximasSalidas", sitio.proximas().stream().limit(3)
+                            .map(l -> new com.bypass.backend.dto.SalidaDTO(l.linea(), l.destino(), l.minutos(), l.hora(),
+                                    "TIEMPO_REAL".equals(l.fuente()) ? "EN_VIVO" : "TEORICO",
+                                    "RETRASADO".equals(l.estado()) ? "RETRASADO" : "NORMAL"))
+                            .toList());
                     return dto;
                 })
-                .filter(m -> (Long) m.get("distanciaMetros") <= radioMetros)
-                .sorted(Comparator.comparingLong(m -> (Long) m.get("distanciaMetros")))
-                .limit(5)
                 .toList();
 
         return ResponseEntity.ok(cercanas);
-    }
-
-
-    private double calcularDistanciaMetros(double lat1, double lon1, double lat2, double lon2) {
-        final double R = 6371000.0;
-        double dLat = Math.toRadians(lat2 - lat1);
-        double dLon = Math.toRadians(lon2 - lon1);
-        double a = Math.sin(dLat / 2) * Math.sin(dLat / 2)
-                + Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2))
-                * Math.sin(dLon / 2) * Math.sin(dLon / 2);
-        return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     }
 }

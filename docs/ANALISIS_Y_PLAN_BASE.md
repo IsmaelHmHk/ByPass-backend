@@ -9,6 +9,41 @@
 
 ---
 
+## 0. Estado de la implementación (diciembre 2026)
+
+Las fases 0 a 3 están hechas en la rama `claude/mobility-app-madrid-analysis-qk6cyd`, sin conectar ninguna API de pago ni con clave.
+
+### Hecho
+
+| Fase | Qué se ha hecho |
+|---|---|
+| 0. Ordenar | Flyway (`V1` = esquema real del dump, `V2` = base multioperador). Borrados `schema.sql`, `EnrutamientoService`, `GtfsImportService`, `alternativa_ruta` y el Dockerfile duplicado. Dockerfile multi-stage con usuario sin privilegios. `docker-compose` con healthcheck. Arreglada la codificación rota de `intercambiador_enlace`. Script `scripts/importar-gtfs.sh` |
+| 1. Datos de toda la Comunidad | `estacion` y `linea` con `operador`, `modo`, estación padre, grupo y nombre normalizado. IDs ampliados, que ya no se truncan en silencio. El importador sirve para cualquier operador (Renfe, Metro, ML, EMT, interurbanos) y avisa al resto del backend al terminar. Las paradas del mismo sitio se agrupan solas (Sol = Cercanías + Metro). `/buscar`, `/paradas/cercanas`, `/paradas/{id}`, `/lineas` |
+| 2. Panel de llegadas | Horario en memoria por día de servicio (con frecuencias y servicios pasada la medianoche). Retrasos y cancelaciones de Renfe GTFS-RT por tren y parada. Panel tipo Adif con la fuente de cada dato. Respaldo automático cuando un GTFS ha caducado. Interfaz `FuenteLlegadas`, lista para enchufar EMT o CRTM en vivo. `/avisos`, `/estado` |
+| 3. Planificador | RAPTOR propio en memoria: transbordos andando, acceso y egreso a pie desde coordenadas, tiempo real y modo ByPass (penaliza las líneas con retrasos, evita las cortadas y compara con la ruta sin avisos). Etiquetas RECOMENDADA, BYPASS, MAS_RAPIDA y MENOS_TRANSBORDOS. `/viajes`. `/rutas/buscar` y `/rutas/estado-habituales` ya lo usan |
+
+### Decisiones tomadas (y por qué)
+
+- **RAPTOR propio en vez de OTP, de momento.** Con los datos actuales responde sin esperas apreciables, no necesita otro servidor ni el mapa OSM, y aplica directamente las incidencias de la comunidad. Si más adelante hace falta el andar por calles reales o bicis, se puede poner OTP detrás del mismo `/viajes`.
+- **Sin PostGIS, de momento.** Las búsquedas de cercanía usan una rejilla en memoria, que basta para todas las paradas de la Comunidad.
+- **Se mantienen las tablas `estacion` y `linea` y los IDs con prefijo** (`madrid_metro_…`), para no romper la app ni los datos existentes.
+- **Seguridad sin tocar** mientras estemos en desarrollo (ver la checklist "Antes de publicar").
+
+### Problemas de datos detectados
+
+- El **GTFS de Metro del dump caducó el 27/05/2026**. El backend usa el último periodo válido del mismo día de la semana y lo indica en `/estado`, pero hay que reimportarlo.
+- En el dump, **la L3 de Metro no tiene viajes**. Se arregla al reimportar.
+- Los IDs de tren del **tiempo real de Renfe** (`1025D…`) pueden no coincidir con los del GTFS estático del dump (`1024S…`). Hasta reimportar el GTFS de Renfe, verás casi todo como `PROGRAMADO`.
+
+### Lo que te toca a ti (parte externa)
+
+1. **Reimportar los GTFS**: `./scripts/importar-gtfs.sh` con los ZIP del portal de datos abiertos del CRTM (Metro, ML, EMT, interurbanos). Si alguno pide registro, se solicita a `gtfs_crtm@madrid.org`.
+2. **Claves de API, cuando quieras tiempo real de autobuses**: registro en EMT MobilityLabs. Con la clave, se añade una `FuenteLlegadas` y el panel y el planificador la usan sin más cambios.
+3. **Seguridad antes de publicar**: la checklist del final de la sección 4.
+4. **Fase 4**: el chat por línea, cuando decidas arrancarlo.
+
+---
+
 ## 1. Qué hay ahora mismo en el repo
 
 | Pieza | Estado | Comentario |
@@ -139,6 +174,8 @@ Con esto sobran `EnrutamientoService`, `PlanificadorService`, `alternativa_ruta`
 ---
 
 ## 4. Orden de trabajo recomendado
+
+> ✅ Fases 0 a 3 hechas (ver sección 0). Lo que sigue en esta lista es el plan original, como referencia.
 
 **Fase 0: ordenar (1 semana)**
 1. Flyway con el esquema real y borrar el `schema.sql` roto.
