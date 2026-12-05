@@ -72,6 +72,8 @@ public class LlegadasService {
         Red red = horarios.red();
         Integer parada = red.parada(idParada);
         if (parada == null) {
+            PanelLlegadasDTO soloVivo = soloEnVivo(idParada, filtroLinea, limite, ahora);
+            if (soloVivo != null) return soloVivo;
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Parada no encontrada: " + idParada);
         }
         int[] paradas = agrupar ? red.grupoDe(parada) : new int[]{parada};
@@ -118,6 +120,23 @@ public class LlegadasService {
                 tiempoReal.ultimaSincronizacion() != null ? tiempoReal.ultimaSincronizacion().toString() : null,
                 salida,
                 avisosDeLineas(salida));
+    }
+
+    /** Parada sin horario (no está en ningún GTFS) pero con llegadas en vivo de alguna fuente. */
+    private PanelLlegadasDTO soloEnVivo(String idParada, String filtroLinea, int limite, ZonedDateTime ahora) {
+        for (FuenteLlegadas fuente : fuentesExtra) {
+            PanelLlegadasDTO.ParadaRef ref = fuente.paradaSinHorario(idParada);
+            if (ref == null) continue;
+            String filtro = filtroLinea == null || filtroLinea.isBlank() ? null : normalizarLinea(filtroLinea);
+            List<LlegadaDTO> llegadas = fuente.combinar(idParada, new ArrayList<>(), ahora).stream()
+                    .filter(l -> filtro == null || normalizarLinea(l.linea()).equals(filtro))
+                    .sorted(Comparator.comparingInt(LlegadaDTO::minutos))
+                    .limit(limite)
+                    .toList();
+            return new PanelLlegadasDTO(idParada, ref.nombre(), List.of(ref), ahora.toOffsetDateTime(),
+                    null, llegadas, avisosDeLineas(llegadas));
+        }
+        return null;
     }
 
     private void recoger(HorarioDia h, int[] paradas, int ahoraSeg, String filtro, List<LlegadaDTO> salida) {

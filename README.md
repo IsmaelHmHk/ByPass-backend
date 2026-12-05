@@ -36,7 +36,8 @@ El análisis y el plan completos están en [`docs/ANALISIS_Y_PLAN_BASE.md`](docs
 - Comprobación de salud (`/estado/salud`) y CI en GitHub Actions.
 
 **Todavía no**
-- Tiempo real de **EMT** e **interurbanos**: no hay claves de API. Mientras tanto se muestra el horario programado y el hueco para conectarlos ya existe (ver [Tiempo real](#tiempo-real)).
+- Tiempo real de **interurbanos**: no hay API pública. Mientras tanto se muestra el horario programado (ver [Tiempo real](#tiempo-real)).
+- **EMT** funciona en cuanto se ponen sus credenciales de MobilityLabs (ver [Tiempo real](#tiempo-real)); sin ellas no se descarga nada de EMT.
 - Metro no publica tiempo real abierto: sus horas son estimaciones por frecuencia.
 - Notificaciones push cuando una ruta guardada se altera (falta conectar Firebase o similar; el estado ya se calcula).
 - Endurecer la seguridad antes de publicar (ver [Seguridad](#seguridad)).
@@ -120,7 +121,7 @@ Archivos en `src/main/resources/static/`: `index.html`, `web/` (JS en módulos, 
 | Renfe Cercanías | `madrid_renfe_` | Público, se descarga solo | ✅ GTFS-RT público (`gtfsrt.renfe.com`) |
 | Metro de Madrid | `madrid_metro_` | Portal de datos abiertos del CRTM | ❌ No existe abierto (se estima por frecuencia) |
 | Metro Ligero | `madrid_ml_` | CRTM | ❌ |
-| EMT Madrid | `madrid_emt_` | CRTM | ⏳ EMT MobilityLabs (requiere clave) |
+| EMT Madrid | `madrid_emt_` / `EMT_<poste>` | CRTM o la API de EMT | ✅ EMT MobilityLabs (con clave) |
 | Interurbanos | `madrid_interurbanos_` | CRTM | ⏳ API del CRTM (requiere acceso) |
 | Urbanos de otros municipios | `madrid_urbanos_` | CRTM | ⏳ |
 
@@ -181,7 +182,10 @@ Para saber si un GTFS ha caducado, consulta `GET /api/v1/estado`. Si ha caducado
 - `GtfsRtSyncService` lee el GTFS-RT de Renfe: posiciones y retrasos cada 30 s, avisos cada 60 s.
   - Los retrasos se guardan en memoria (`tiemporeal/EstadoTiempoReal`, caducan a los 10 min) y en la tabla `tren`.
   - Los avisos oficiales se guardan como reportes del usuario de sistema `sistema_gtfsrt@bypass.local`.
-- **Para añadir EMT, CRTM u otros**: implementa `llegadas/FuenteLlegadas` como un `@Component`. El panel la usa automáticamente en las paradas que soporte.
+- **EMT (MobilityLabs)**: paquete `emt/`. Variables de entorno: `EMT_CLIENT_ID` + `EMT_PASS_KEY` (credenciales de una aplicación) o `EMT_EMAIL` + `EMT_PASSWORD` (cuenta). Con ellas:
+  - se descargan todas las paradas de EMT a `estacion` (id `EMT_<código del poste>`) al arrancar y cada día, así salen en el mapa y en "Cerca";
+  - el panel de cualquier parada de EMT enseña las llegadas en vivo (caché de 20 s por parada). El token se renueva solo.
+- **Para añadir CRTM u otros**: implementa `llegadas/FuenteLlegadas` como un `@Component`. El panel la usa automáticamente en las paradas que soporte.
 
 ### Avisos (`avisos/AvisosService`)
 - Junta los avisos oficiales y los reportes de la comunidad activos, en caché 30 s.

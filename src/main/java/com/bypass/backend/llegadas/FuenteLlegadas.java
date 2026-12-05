@@ -5,8 +5,8 @@ import java.util.List;
 
 /**
  * Punto de enganche para conectores de tiempo real que no son GTFS-RT, como la API de
- * llegadas de la EMT (MobilityLabs) o la del Consorcio. Hoy no hay ninguno activo:
- * basta con crear un {@code @Component} que implemente esta interfaz.
+ * llegadas de la EMT (MobilityLabs, ver {@code EmtLlegadas}) o la del Consorcio: basta con
+ * crear un {@code @Component} que implemente esta interfaz.
  */
 public interface FuenteLlegadas {
 
@@ -18,4 +18,12 @@ public interface FuenteLlegadas {
      * normalmente sustituye las programadas de esa parada por las que da la API en vivo.
      */
     List<LlegadaDTO> combinar(String idParada, List<LlegadaDTO> calculadas, ZonedDateTime ahora);
+
+    /**
+     * Paradas que no están en el horario pero de las que esta fuente sí sabe dar llegadas en
+     * vivo (p. ej. las de EMT descargadas de su API). {@code null} si no es de esta fuente.
+     */
+    default PanelLlegadasDTO.ParadaRef paradaSinHorario(String idParada) {
+        return null;
+    }
 }

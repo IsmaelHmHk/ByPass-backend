@@ -19,6 +19,7 @@ Leyenda: ✅ hecho · 🔧 se puede hacer sin ti · 👤 te toca a ti (cuentas, 
 | Mapa | Web de pruebas mobile-first con mapa vectorial, paradas, rutas y líneas dibujadas |
 | Trenes en vivo | `/vehiculos`: dónde va cada tren o metro ahora (horario + retraso en vivo de Renfe), con sus próximas paradas para moverlo en el mapa; trenes en 3D en la web |
 | Rutas de calle a calle | Buscador de direcciones (Photon/OSM) en la web, opciones agrupadas, paso a paso y trayecto dibujado; los tramos a pie van por las calles (enrutador peatonal de OSM, sin clave) |
+| Buses EMT | Con la clave de MobilityLabs: todas las paradas de EMT (se descargan solas cada día) y llegadas de los buses en vivo en el panel |
 | Mis sitios | Casa, Trabajo y viajes guardados en la web (en el propio móvil, sin cuenta) |
 | En marcha | Modo que guía el viaje: qué hacer ahora, avance solo con la ubicación, "bájate en la próxima", pantalla encendida |
 | Salud técnica | `/estado/salud`, `HEALTHCHECK` en Docker, CI en GitHub Actions, 48 tests |
@@ -30,7 +31,7 @@ Leyenda: ✅ hecho · 🔧 se puede hacer sin ti · 👤 te toca a ti (cuentas, 
 | # | Qué | Por qué importa | Cómo |
 |---|---|---|---|
 | 1 | **Reimportar los GTFS** (Metro, ML, EMT, interurbanos, Renfe actual) | Metro caducó, falta la L3, y sin EMT/interurbanos no hay buses. Además traen los trazados: las líneas se verán por las calles | ZIP del portal de datos abiertos del CRTM → `./scripts/importar-gtfs.sh` |
-| 2 | **Clave de EMT MobilityLabs** | Tiempo real de los buses EMT | Registro gratuito; con la clave se añade una `FuenteLlegadas` |
+| 2 | **Poner la clave de EMT en Render** | Paradas y llegadas en vivo de los buses EMT (el código ya está) | En Render → Environment: `EMT_CLIENT_ID` + `EMT_PASS_KEY` (de tu aplicación en MobilityLabs) o `EMT_EMAIL` + `EMT_PASSWORD` (tu cuenta) |
 | 3 | **Preguntar al CRTM por tiempo real de interurbanos** | Es el gran hueco de la Comunidad | `gtfs_crtm@madrid.org` |
 | 4 | **Proyecto de Firebase (FCM)** | Avisar al móvil cuando tu ruta se altera | Crear el proyecto y pasar las credenciales |
 | 5 | **Moderadores** | El chat necesita alguien con criterio | Rol `MODERADOR` en `usuario` |
