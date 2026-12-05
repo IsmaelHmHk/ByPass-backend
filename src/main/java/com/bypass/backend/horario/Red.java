@@ -162,6 +162,26 @@ public final class Red {
         return res;
     }
 
+    /** Paradas dentro de un recuadro del mapa (como mucho {@code limite}). */
+    public List<Integer> enRecuadro(double minLat, double minLon, double maxLat, double maxLon, int limite) {
+        List<Integer> res = new ArrayList<>();
+        long a0 = (long) Math.floor(minLat / CELDA_GRADOS), a1 = (long) Math.floor(maxLat / CELDA_GRADOS);
+        long b0 = (long) Math.floor(minLon / CELDA_GRADOS), b1 = (long) Math.floor(maxLon / CELDA_GRADOS);
+        for (long a = a0; a <= a1; a++) {
+            for (long b = b0; b <= b1; b++) {
+                int[] en = rejilla.get(clave(a, b));
+                if (en == null) continue;
+                for (int i : en) {
+                    if (lat[i] >= minLat && lat[i] <= maxLat && lon[i] >= minLon && lon[i] <= maxLon) {
+                        res.add(i);
+                        if (res.size() >= limite) return res;
+                    }
+                }
+            }
+        }
+        return res;
+    }
+
     private static long celda(double la, double lo) {
         return clave((long) Math.floor(la / CELDA_GRADOS), (long) Math.floor(lo / CELDA_GRADOS));
     }

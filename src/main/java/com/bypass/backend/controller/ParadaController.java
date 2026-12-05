@@ -34,6 +34,17 @@ public class ParadaController {
         return paradasService.cercanas(lat, lon, radio, limite, llegadas);
     }
 
+    /** Paradas visibles en un recuadro del mapa (una por sitio). */
+    @GetMapping("/en-zona")
+    public List<ParadasService.PuntoMapaDTO> enZona(
+            @RequestParam @Min(-90) @Max(90) double minLat,
+            @RequestParam @Min(-180) @Max(180) double minLon,
+            @RequestParam @Min(-90) @Max(90) double maxLat,
+            @RequestParam @Min(-180) @Max(180) double maxLon,
+            @RequestParam(defaultValue = "400") @Min(1) @Max(1500) int limite) {
+        return paradasService.enZona(minLat, minLon, maxLat, maxLon, limite);
+    }
+
     @GetMapping("/{idParada}")
     public ParadasService.FichaParadaDTO ficha(@PathVariable @Pattern(regexp = ID) String idParada) {
         return paradasService.ficha(idParada);

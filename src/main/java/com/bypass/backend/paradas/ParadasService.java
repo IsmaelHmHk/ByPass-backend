@@ -86,6 +86,31 @@ public class ParadasService {
                 .toList();
     }
 
+    // ------------------------------------------------------------------ en zona (mapa)
+
+    /** Punto ligero para pintar en el mapa: una entrada por sitio (Sol = 1 punto). */
+    public record PuntoMapaDTO(String idParada, String nombre, List<String> modos, double latitud, double longitud) {}
+
+    public List<PuntoMapaDTO> enZona(double minLat, double minLon, double maxLat, double maxLon, int limite) {
+        if (maxLat - minLat > 0.25 || maxLon - minLon > 0.35) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Zona demasiado grande: acerca el mapa.");
+        }
+        Red red = horarios.red();
+        Map<String, PuntoMapaDTO> porGrupo = new LinkedHashMap<>();
+        for (int p : red.enRecuadro(minLat, minLon, maxLat, maxLon, 5_000)) {
+            String grupo = red.paradaGrupo[p];
+            if (porGrupo.containsKey(grupo)) continue;
+            int[] g = red.grupoDe(p);
+            List<String> modos = Arrays.stream(g).mapToObj(i -> red.paradaModo[i]).distinct().sorted().toList();
+            // El punto del sitio: su parada "principal" (la que da nombre al grupo)
+            int principal = red.parada(grupo) != null ? red.parada(grupo) : p;
+            porGrupo.put(grupo, new PuntoMapaDTO(red.paradaId[principal], red.paradaNombre[principal], modos,
+                    red.lat[principal], red.lon[principal]));
+            if (porGrupo.size() >= limite) break;
+        }
+        return new ArrayList<>(porGrupo.values());
+    }
+
     // ------------------------------------------------------------------ buscar
 
     public ResultadoBusquedaDTO buscar(String q, int limite) {

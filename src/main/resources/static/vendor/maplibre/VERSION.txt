@@ -1,0 +1,1 @@
+MapLibre GL JS 5.24.1 (BSD-3-Clause) — https://github.com/maplibre/maplibre-gl-js. Copia local para no depender de un CDN.

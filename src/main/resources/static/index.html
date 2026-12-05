@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="description" content="ByPass: todo el transporte de Madrid en una app. Rutas, llegadas en tiempo real y avisos de la comunidad.">
+  <title>ByPass · Madrid</title>
+  <link rel="icon" href="/web/icono.svg" type="image/svg+xml">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="stylesheet" href="/vendor/maplibre/maplibre-gl.css">
+  <link rel="stylesheet" href="/web/app.css">
+</head>
+<body>
+  <div id="mapa" aria-label="Mapa"></div>
+
+  <!-- Barra superior: buscador -->
+  <header class="barra">
+    <div class="buscador" role="search">
+      <button class="icono-btn" id="btn-atras" aria-label="Volver" hidden>
+        <svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>
+      </button>
+      <svg class="lupa" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+      <input id="q" type="search" autocomplete="off" placeholder="Busca parada, estación o línea" aria-label="Buscar">
+      <button class="icono-btn" id="btn-limpiar" aria-label="Borrar" hidden>
+        <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div id="resultados" class="resultados" hidden></div>
+  </header>
+
+  <!-- Botones flotantes del mapa -->
+  <div class="flotantes">
+    <button class="flotante" id="btn-ubicacion" aria-label="Mi ubicación" title="Mi ubicación">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="7.5"/></svg>
+    </button>
+  </div>
+
+  <!-- Hoja inferior (en escritorio, panel lateral) -->
+  <section id="hoja" class="hoja" data-altura="media" aria-live="polite">
+    <div class="asa" id="asa" aria-hidden="true"><span></span></div>
+    <div id="contenido" class="contenido"></div>
+  </section>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <script src="/vendor/maplibre/maplibre-gl-csp.js"></script>
+  <script type="module" src="/web/app.js"></script>
+</body>
+</html>

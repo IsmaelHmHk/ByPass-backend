@@ -15,7 +15,7 @@ class FavoritosServiceTest {
 
     private static TramoDTO tren(String linea, String estadoLinea, int retraso) {
         return new TramoDTO("TRANSPORTE", "CERCANIAS", "RENFE_CERCANIAS", "id_" + linea, linea, null, null, "X",
-                null, null, "08:00", "08:20", 20, 2, 5, List.of(), "PROGRAMADO", retraso, estadoLinea, "v1", null);
+                null, null, "08:00", "08:20", 20, 2, 5, List.of(), "PROGRAMADO", retraso, estadoLinea, "v1", null, List.of());
     }
 
     private static ItinerarioDTO it(List<String> etiquetas, TramoDTO... tramos) {
@@ -66,7 +66,7 @@ class FavoritosServiceTest {
     void soloAndandoNoCuentaComoServicio() {
         var andando = new ItinerarioDTO("p", List.of(), "08:00", "08:20", 20, 0, 20, true, "ALTA", "",
                 List.of(new TramoDTO("A_PIE", null, null, null, null, null, null, null, null, null,
-                        "08:00", "08:20", 20, 0, 0, List.of(), null, 0, null, null, 1500)));
+                        "08:00", "08:20", 20, 0, 0, List.of(), null, 0, null, null, 1500, List.of())));
         assertEquals("SIN_SERVICIO", FavoritosService.clasificar(RUTA, resp(false, andando), true, "x").estado());
     }
 

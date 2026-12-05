@@ -2,6 +2,7 @@ package com.bypass.backend.planificador;
 
 import com.bypass.backend.avisos.AvisosService;
 import com.bypass.backend.avisos.AvisosService.Gravedad;
+import com.bypass.backend.horario.GeometriaService;
 import com.bypass.backend.horario.HorarioDia;
 import com.bypass.backend.horario.HorarioService;
 import com.bypass.backend.horario.Red;
@@ -41,12 +42,14 @@ public class ViajesService {
     private final HorarioService horarios;
     private final EstadoTiempoReal tiempoReal;
     private final AvisosService avisos;
+    private final GeometriaService geometria;
     private final double radioAccesoM;
     private final double velocidadPie;
     private final double factorRodeo;
     private final int maxTransbordosDefecto;
 
     public ViajesService(HorarioService horarios, EstadoTiempoReal tiempoReal, AvisosService avisos,
+                         GeometriaService geometria,
                          @Value("${app.planificador.radio-acceso-m:900}") double radioAccesoM,
                          @Value("${app.planificador.velocidad-pie:1.2}") double velocidadPie,
                          @Value("${app.planificador.factor-rodeo:1.3}") double factorRodeo,
@@ -54,6 +57,7 @@ public class ViajesService {
         this.horarios = horarios;
         this.tiempoReal = tiempoReal;
         this.avisos = avisos;
+        this.geometria = geometria;
         this.radioAccesoM = radioAccesoM;
         this.velocidadPie = velocidadPie;
         this.factorRodeo = factorRodeo;
@@ -365,7 +369,8 @@ public class ViajesService {
                             parada(red, paradas[v.posSubida()]), parada(red, paradas[v.posBajada()]),
                             hhmm(v.salida()), hhmm(v.llegada()), minutos(v.llegada() - v.salida()),
                             Math.max(0, (v.salida() - t) / 60), v.posBajada() - v.posSubida(), intermedias,
-                            fuente, retraso, estadoLinea, h.viajeIdGtfs[viaje], null));
+                            fuente, retraso, estadoLinea, h.viajeIdGtfs[viaje], null,
+                            geometria.tramo(h, viaje, v.patron(), v.posSubida(), v.posBajada())));
                     t = v.llegada();
                 }
                 case Raptor.Egreso e -> {
@@ -394,7 +399,8 @@ public class ViajesService {
         int seg = (int) Math.ceil(distancia * factorRodeo / velocidadPie);
         TramoDTO tramo = new TramoDTO("A_PIE", "A_PIE", null, null, null, null, null, null,
                 origen.dto(red), destino.dto(red), hhmm(salida), hhmm(salida + seg), minutos(seg), 0, 0,
-                List.of(), null, 0, "NORMAL", null, (int) Math.round(distancia * factorRodeo));
+                List.of(), null, 0, "NORMAL", null, (int) Math.round(distancia * factorRodeo),
+                GeometriaService.recta(origen.lat(), origen.lon(), destino.lat(), destino.lon()));
         return new ItinerarioDTO("a_pie", List.of("A_PIE"), hhmm(salida), hhmm(salida + seg), minutos(seg),
                 0, minutos(seg), true, "ALTA", "Andando · " + Math.round(distancia * factorRodeo) + " m",
                 List.of(tramo));
@@ -404,7 +410,8 @@ public class ViajesService {
         double metros = segundos * velocidadPie;
         return new TramoDTO("A_PIE", "A_PIE", null, null, null, null, null, null, desde, hasta,
                 hhmm(salida), hhmm(salida + segundos), minutos(segundos), 0, 0, List.of(), null, 0,
-                "NORMAL", null, (int) Math.round(metros));
+                "NORMAL", null, (int) Math.round(metros),
+                GeometriaService.recta(desde.latitud(), desde.longitud(), hasta.latitud(), hasta.longitud()));
     }
 
     private static PuntoDTO parada(Red red, int p) {

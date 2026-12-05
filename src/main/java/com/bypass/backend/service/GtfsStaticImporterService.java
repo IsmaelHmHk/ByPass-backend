@@ -1,5 +1,7 @@
 package com.bypass.backend.service;
 
+import com.bypass.backend.horario.Polilinea;
+
 import com.bypass.backend.horario.GtfsImportadoEvent;
 import com.bypass.backend.util.Modos;
 import com.bypass.backend.util.Texto;
@@ -68,23 +70,26 @@ public class GtfsStaticImporterService {
             String filtroRouteIdPrefix) throws Exception {
 
         Map<String, byte[]> archivos = leerZip(zipStream, Set.of(
-                "routes.txt", "calendar.txt", "calendar_dates.txt", "trips.txt", "stop_times.txt", "frequencies.txt"
+                "routes.txt", "calendar.txt", "calendar_dates.txt", "trips.txt", "stop_times.txt", "frequencies.txt",
+                "shapes.txt"
         ));
 
         Set<String> rutasValidas = extraerRouteIdsValidos(archivos.get("routes.txt"), filtroRouteIdPrefix);
         Map<String, String> tripToRoute = new HashMap<>();
         Set<String> servicesUsados = new HashSet<>();
+        Set<String> shapesUsados = new HashSet<>();
 
         int tripsImportados = procesarTrips(
-                archivos.get("trips.txt"), prefijo, rutasValidas, tripToRoute, servicesUsados
+                archivos.get("trips.txt"), prefijo, rutasValidas, tripToRoute, servicesUsados, shapesUsados
         );
+        int shapesImportados = procesarShapes(archivos.get("shapes.txt"), prefijo, shapesUsados);
         int calendariosImportados = procesarCalendar(archivos.get("calendar.txt"), prefijo, servicesUsados);
         int excepcionesImportadas = procesarCalendarDates(archivos.get("calendar_dates.txt"), prefijo, servicesUsados);
         int stopTimesImportados = procesarStopTimes(archivos.get("stop_times.txt"), prefijo, tripToRoute.keySet());
         int frecuenciasImportadas = procesarFrequencies(archivos.get("frequencies.txt"), prefijo, tripToRoute.keySet());
 
-        log.info("GTFS horarios [{}] importados: {} trips, {} stop_times, {} frecuencias, {} excepciones",
-                prefijo, tripsImportados, stopTimesImportados, frecuenciasImportadas, excepcionesImportadas);
+        log.info("GTFS horarios [{}] importados: {} trips, {} stop_times, {} frecuencias, {} excepciones, {} trazados",
+                prefijo, tripsImportados, stopTimesImportados, frecuenciasImportadas, excepcionesImportadas, shapesImportados);
         eventos.publishEvent(new GtfsImportadoEvent(prefijo));
 
         return Map.of(
@@ -92,7 +97,8 @@ public class GtfsStaticImporterService {
                 "calendariosImportados", calendariosImportados,
                 "excepcionesImportadas", excepcionesImportadas,
                 "stopTimesImportados", stopTimesImportados,
-                "frecuenciasImportadas", frecuenciasImportadas
+                "frecuenciasImportadas", frecuenciasImportadas,
+                "trazadosImportados", shapesImportados
         );
     }
 
@@ -140,18 +146,20 @@ public class GtfsStaticImporterService {
             String prefijo,
             Set<String> rutasValidas,
             Map<String, String> tripToRouteOut,
-            Set<String> servicesUsadosOut) throws Exception {
+            Set<String> servicesUsadosOut,
+            Set<String> shapesUsadosOut) throws Exception {
 
         if (data == null || rutasValidas.isEmpty()) return 0;
 
         String sql = """
-            INSERT INTO gtfs_trip (trip_id, id_linea, service_id, headsign, direction_id)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO gtfs_trip (trip_id, id_linea, service_id, headsign, direction_id, shape_id)
+            VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT (trip_id) DO UPDATE SET
                 id_linea = EXCLUDED.id_linea,
                 service_id = EXCLUDED.service_id,
                 headsign = EXCLUDED.headsign,
-                direction_id = EXCLUDED.direction_id
+                direction_id = EXCLUDED.direction_id,
+                shape_id = EXCLUDED.shape_id
             """;
 
         List<Object[]> batch = new ArrayList<>(BATCH_SIZE);
@@ -166,6 +174,7 @@ public class GtfsStaticImporterService {
             int idxTrip = cols.getOrDefault("trip_id", -1);
             int idxHeadsign = cols.getOrDefault("trip_headsign", -1);
             int idxDir = cols.getOrDefault("direction_id", -1);
+            int idxShape = cols.getOrDefault("shape_id", -1);
             if (idxRoute < 0 || idxService < 0 || idxTrip < 0) return 0;
 
             String line;
@@ -197,7 +206,13 @@ public class GtfsStaticImporterService {
                     } catch (NumberFormatException ignored) {}
                 }
 
-                batch.add(new Object[]{tripId, idLinea, serviceId, headsign, dir});
+                String shapeId = null;
+                if (idxShape >= 0 && idxShape < f.size() && !f.get(idxShape).isBlank()) {
+                    String rawShape = f.get(idxShape).trim();
+                    shapesUsadosOut.add(rawShape);
+                    shapeId = id(prefijo, rawShape, 128);
+                }
+                batch.add(new Object[]{tripId, idLinea, serviceId, headsign, dir, shapeId});
                 total++;
                 if (batch.size() >= BATCH_SIZE) {
                     jdbcTemplate.batchUpdate(sql, batch);
@@ -209,6 +224,55 @@ public class GtfsStaticImporterService {
             jdbcTemplate.batchUpdate(sql, batch);
         }
         return total;
+    }
+
+    /** shapes.txt → una fila por trazado con sus puntos como polilínea codificada. */
+    private int procesarShapes(byte[] data, String prefijo, Set<String> shapesUsados) throws Exception {
+        if (data == null || shapesUsados.isEmpty()) return 0;
+        Map<String, List<double[]>> puntos = new HashMap<>(); // [secuencia, lon, lat]
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(new ByteArrayInputStream(data), StandardCharsets.UTF_8))) {
+            String h = r.readLine();
+            if (h == null) return 0;
+            Map<String, Integer> cols = mapearCabecera(h);
+            int iId = cols.getOrDefault("shape_id", -1);
+            int iLat = cols.getOrDefault("shape_pt_lat", -1);
+            int iLon = cols.getOrDefault("shape_pt_lon", -1);
+            int iSeq = cols.getOrDefault("shape_pt_sequence", -1);
+            if (iId < 0 || iLat < 0 || iLon < 0 || iSeq < 0) return 0;
+            int maxIdx = Math.max(Math.max(iId, iLat), Math.max(iLon, iSeq));
+            String line;
+            while ((line = r.readLine()) != null) {
+                if (line.isBlank()) continue;
+                List<String> f = parsearLineaCsv(line);
+                if (f.size() <= maxIdx) continue;
+                String raw = f.get(iId).trim();
+                if (!shapesUsados.contains(raw)) continue;
+                try {
+                    puntos.computeIfAbsent(raw, k -> new ArrayList<>()).add(new double[]{
+                            Double.parseDouble(f.get(iSeq).trim()),
+                            Double.parseDouble(f.get(iLon).trim()),
+                            Double.parseDouble(f.get(iLat).trim())});
+                } catch (NumberFormatException ignored) {}
+            }
+        }
+        String sql = """
+            INSERT INTO gtfs_shape (shape_id, puntos, num_puntos) VALUES (?, ?, ?)
+            ON CONFLICT (shape_id) DO UPDATE SET puntos = EXCLUDED.puntos, num_puntos = EXCLUDED.num_puntos
+            """;
+        List<Object[]> batch = new ArrayList<>();
+        for (var e : puntos.entrySet()) {
+            List<double[]> pts = e.getValue();
+            pts.sort(Comparator.comparingDouble(p -> p[0]));
+            List<double[]> lonLat = new ArrayList<>(pts.size());
+            for (double[] p : pts) lonLat.add(new double[]{p[1], p[2]});
+            batch.add(new Object[]{id(prefijo, e.getKey(), 128), Polilinea.codificar(lonLat), lonLat.size()});
+            if (batch.size() >= 200) {
+                jdbcTemplate.batchUpdate(sql, batch);
+                batch.clear();
+            }
+        }
+        if (!batch.isEmpty()) jdbcTemplate.batchUpdate(sql, batch);
+        return puntos.size();
     }
 
     private int procesarCalendar(byte[] data, String prefijo, Set<String> servicesUsados) throws Exception {

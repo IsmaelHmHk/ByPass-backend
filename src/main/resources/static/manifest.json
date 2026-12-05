@@ -1,0 +1,11 @@
+{
+  "name": "ByPass · Madrid",
+  "short_name": "ByPass",
+  "description": "Todo el transporte de Madrid: rutas, llegadas en tiempo real y avisos de la comunidad.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f1f5f9",
+  "theme_color": "#0f172a",
+  "lang": "es",
+  "icons": [{ "src": "/web/icono.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

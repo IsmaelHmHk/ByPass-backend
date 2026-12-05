@@ -1,6 +1,7 @@
 package com.bypass.backend.paradas;
 
 import com.bypass.backend.avisos.AvisosService;
+import com.bypass.backend.horario.GeometriaService;
 import com.bypass.backend.horario.HorarioDia;
 import com.bypass.backend.horario.HorarioService;
 import com.bypass.backend.horario.Red;
@@ -21,13 +22,15 @@ public class LineasService {
 
     private final HorarioService horarios;
     private final AvisosService avisos;
+    private final GeometriaService geometria;
 
     public record LineaResumenDTO(String idLinea, String codigo, String nombre, String modo, String operador,
                                   String color, String colorTexto, List<String> idsGtfs, String estado) {}
 
     public record ParadaRecorridoDTO(String idParada, String nombre, double latitud, double longitud) {}
 
-    public record RecorridoDTO(String idLinea, String destino, List<ParadaRecorridoDTO> paradas) {}
+    /** @param geometria trazado [lon, lat] para pintar la línea en el mapa */
+    public record RecorridoDTO(String idLinea, String destino, List<ParadaRecorridoDTO> paradas, List<double[]> geometria) {}
 
     public record LineaDetalleDTO(LineaResumenDTO linea, List<RecorridoDTO> recorridos,
                                   List<AvisosService.Aviso> avisos) {}
@@ -69,7 +72,7 @@ public class LineasService {
             for (int s : hoy.patronParadas[p]) {
                 paradas.add(new ParadaRecorridoDTO(red.paradaId[s], red.paradaNombre[s], red.lat[s], red.lon[s]));
             }
-            recorridos.add(new RecorridoDTO(red.lineaId[hoy.patronLinea[p]], e.getKey(), paradas));
+            recorridos.add(new RecorridoDTO(red.lineaId[hoy.patronLinea[p]], e.getKey(), paradas, geometria.patron(hoy, p)));
         }
         recorridos.sort(Comparator.comparingInt((RecorridoDTO r) -> -r.paradas().size()));
 

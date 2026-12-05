@@ -35,7 +35,9 @@ public final class ViajeDTOs {
             int retrasoMin,
             String estadoLinea,
             String idViaje,
-            Integer metros
+            Integer metros,
+            /** Trazado para el mapa: puntos [lon, lat] */
+            List<double[]> geometria
     ) {}
 
     /**

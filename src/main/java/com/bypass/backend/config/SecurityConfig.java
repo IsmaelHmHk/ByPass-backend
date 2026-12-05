@@ -54,11 +54,19 @@ public class SecurityConfig {
                 .headers(headers -> headers
                         .frameOptions(frame -> frame.deny())
                         .xssProtection(xss -> xss.headerValue(XXssProtectionHeaderWriter.HeaderValue.ENABLED_MODE_BLOCK))
-                        .contentSecurityPolicy(csp -> csp.policyDirectives("default-src 'self'; frame-ancestors 'none';"))
+                        .contentSecurityPolicy(csp -> csp.policyDirectives(
+                                // Web de pruebas: mapa con teselas de OpenFreeMap (y OSM de respaldo)
+                                "default-src 'self'; script-src 'self'; style-src 'self'; "
+                                + "img-src 'self' data: blob: https://tiles.openfreemap.org https://tile.openstreetmap.org; "
+                                + "connect-src 'self' https://tiles.openfreemap.org https://tile.openstreetmap.org; "
+                                + "worker-src 'self' blob:; child-src blob:; frame-ancestors 'none';"))
                         .httpStrictTransportSecurity(hsts -> hsts.includeSubDomains(true).maxAgeInSeconds(31536000))
                 )
                 .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class)
                 .authorizeHttpRequests(auth -> {
+                    // Web de pruebas (estáticos)
+                    auth.requestMatchers(HttpMethod.GET, "/", "/index.html", "/web/**", "/vendor/**",
+                            "/manifest.json", "/favicon.ico", "/error").permitAll();
                     auth.requestMatchers("/api/v1/catalogo/**",
                             "/api/v1/rutas/**").permitAll();
                     // Consultas públicas de la app (no requieren cuenta)
