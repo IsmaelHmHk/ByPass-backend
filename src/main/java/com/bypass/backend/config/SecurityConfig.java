@@ -29,8 +29,16 @@ import java.util.List;
 @RequiredArgsConstructor
 public class SecurityConfig {
 
+    /** Origen principal del frontend (se mantiene por compatibilidad con despliegues que ya lo fijan). */
     @Value("${app.cors.allowed-origin:http://localhost:5173}")
     private String allowedOrigin;
+
+    /**
+     * Más orígenes permitidos, separados por comas; admiten comodines (p. ej. las URL de Vercel,
+     * que cambian en cada despliegue de prueba). Se suman al principal.
+     */
+    @Value("${app.cors.origenes-extra:https://*bypass-frontend*.vercel.app,http://localhost:5173,http://localhost:4173,http://localhost:3000}")
+    private String origenesExtra;
 
     @Value("${app.swagger.enabled:true}")
     private boolean swaggerEnabled;
@@ -107,7 +115,12 @@ public class SecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration config = new CorsConfiguration();
-        config.setAllowedOrigins(List.of(allowedOrigin));
+        List<String> origenes = new java.util.ArrayList<>();
+        for (String o : (allowedOrigin + "," + origenesExtra).split(",")) {
+            String limpio = o.trim().replaceAll("/+$", "");
+            if (!limpio.isEmpty() && !origenes.contains(limpio)) origenes.add(limpio);
+        }
+        config.setAllowedOriginPatterns(origenes);
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE"));
         config.setAllowedHeaders(List.of("Authorization", "Content-Type"));
         config.setAllowCredentials(true);
