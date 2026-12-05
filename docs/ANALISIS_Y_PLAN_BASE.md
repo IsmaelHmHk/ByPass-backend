@@ -41,7 +41,7 @@
 - El README habla de MySQL y Java 21. El proyecto usa PostgreSQL y Java 25.
 - Hay un `Dockerfile` y un `.dockerignore` dentro de `src/main/java/...`.
 
-**Seguridad (urgente)**
+**Seguridad (se deja así mientras estamos en desarrollo; ver "Antes de publicar" en la sección 4)**
 - `SecurityConfig` lee `app.swagger.enabled` con valor por defecto `true`, y esa propiedad no está definida. Resultado: **`/api/v1/admin/**` (importar GTFS) es público por defecto**.
 - `app.jwt.secret` tiene un secreto por defecto en `application.properties`. Si no se define `JWT_SECRET`, cualquiera puede firmar tokens.
 - `bypass.dump` está en git con usuarios, emails y hashes de refresh tokens. Hay que sacarlo del repo y servir los datos con un script de importación.
@@ -140,12 +140,13 @@ Con esto sobran `EnrutamientoService`, `PlanificadorService`, `alternativa_ruta`
 
 ## 4. Orden de trabajo recomendado
 
-**Fase 0: sanear (1–2 semanas)**
-1. Cerrar `/admin/**` (solo `ADMIN`) y exigir `JWT_SECRET` sin valor por defecto.
-2. Sacar `bypass.dump` del repo y sustituirlo por un script que descargue e importe los GTFS.
-3. Flyway con el esquema real y borrar el `schema.sql` roto.
-4. Unificar importadores; borrar `EnrutamientoService` y su grafo escrito a mano.
-5. Mover el `Dockerfile` a su sitio y poner Postgres + PostGIS en `docker-compose`.
+**Fase 0: ordenar (1 semana)**
+1. Flyway con el esquema real y borrar el `schema.sql` roto.
+2. Script que descargue e importe los GTFS, para poder levantar la BD desde cero sin depender del dump.
+3. Unificar importadores; borrar `EnrutamientoService` y su grafo escrito a mano.
+4. Mover el `Dockerfile` a su sitio y poner Postgres + PostGIS en `docker-compose`.
+
+> Mientras estemos en desarrollo **no se toca la seguridad**: las rutas de admin siguen abiertas, el secreto JWT conserva su valor por defecto y el dump sigue en el repo, para poder probar fácil.
 
 **Fase 1: datos de toda la Comunidad (2–3 semanas)**
 1. Modelo multioperador (3.1) e importación de **todos** los GTFS del CRTM.
@@ -165,6 +166,14 @@ Con esto sobran `EnrutamientoService`, `PlanificadorService`, `alternativa_ruta`
 - Partir de `reporte_incidencia`, `voto_reporte` y `trust_score`, que ya existen.
 - Un canal por línea con WebSocket o SSE: mensajes cortos, caducidad automática, moderación y límites de envío.
 - Los avisos con suficientes votos alimentan el ranking del planificador y los paneles ("⚠️ 14 viajeros reportan retrasos en la L5").
+
+**Antes de publicar (obligatorio)**
+- [ ] `/api/v1/admin/**` solo para el rol `ADMIN`; definir `app.swagger.enabled=false` en producción.
+- [ ] `JWT_SECRET` obligatorio por variable de entorno, sin valor por defecto en `application.properties`.
+- [ ] `COOKIE_SECURE=true` y CORS limitado al dominio real de la app.
+- [ ] Sacar `bypass.dump` del repo **y de su historial** (tiene usuarios, emails y hashes) y rotar todo lo que contenga.
+- [ ] Claves de terceros (EMT MobilityLabs, etc.) solo por variables de entorno, nunca en git.
+- [ ] Límites de peticiones en las rutas públicas (llegadas, búsqueda, rutas).
 
 ---
 
