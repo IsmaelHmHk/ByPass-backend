@@ -1,0 +1,175 @@
+# ByPass: análisis del estado actual y plan de la base global
+
+> Objetivo del producto: **una sola app para moverse por la Comunidad de Madrid**.
+> 1. "Quiero ir de aquí a aquí": rutas recomendadas en tiempo real, combinando todos los modos.
+> 2. Paneles de llegadas tipo Adif para cualquier parada: Cercanías, Metro, Metro Ligero, EMT e interurbanos ("estoy en mi parada, ¿cuánto le queda al 79?").
+> 3. Más adelante, una capa social por línea ("en la L5 hay retrasos", avisos, chat).
+>
+> Este documento cubre los puntos 1 y 2, que son la base. El 3 se monta encima.
+
+---
+
+## 1. Qué hay ahora mismo en el repo
+
+| Pieza | Estado | Comentario |
+|---|---|---|
+| Spring Boot + PostgreSQL + JWT | Funciona | Base técnica válida. Se mantiene. |
+| GTFS estático Renfe Cercanías (núcleo Madrid) | Importado | ~95 paradas, líneas C1…C10. |
+| GTFS estático Metro de Madrid (CRTM) | Importado | ~272 paradas, L1–L12 y R. Usa `frequencies.txt`. |
+| GTFS estático EMT, interurbanos y Metro Ligero | **No existe** | Faltan los modos que más usa la gente en superficie. |
+| Tiempo real Renfe (GTFS-RT) | Parcial | Se lee `trip_updates`, pero se guarda **el retraso máximo por línea** y no por tren. |
+| Tiempo real EMT, Metro e interurbanos | **No existe** | |
+| Planificador A→B | Prototipo | Solo trayecto directo o **1 transbordo** en una tabla de intercambiadores escrita a mano. No calcula a pie desde una dirección. |
+| Incidencias y votos de la comunidad | Base hecha | Buena semilla para la fase social. |
+
+### 1.1 Problemas concretos encontrados
+
+**Datos y tiempos que salen mal**
+- `ProximasSalidasService` **ignora `gtfs_frequency`**. El GTFS de Metro define los servicios por frecuencias (p. ej. "cada 630 s de 01:00 a 02:00"), así que los minutos que se muestran para Metro salen de los viajes plantilla y no son correctos.
+- El retraso en vivo se aplica **por línea**: si un tren de la C4 va 12 min tarde, *todas* las salidas de la C4 aparecen 12 min tarde. Hay que casar `trip_id` y `stop_time_update` del feed con cada salida.
+- `GtfsRtSyncService` marca un tren como `DETENIDO` solo porque lleva ≥15 min de retraso, y genera filas de ocupación de vagones sin datos reales detrás.
+- `PlanificadorService.buscarTramosDirectos` elige el viaje con **menor duración del día** (`DISTINCT ON codigo_corto`), no el próximo que sale. La hora de llegada se calcula como "ahora + duración".
+- Los IDs se truncan con `limitar(…, 32)`. Al añadir EMT o interurbanos con prefijo pueden **colisionar sin avisar**.
+
+**Rendimiento**
+- `/catalogo/cercanas` hace `findAll()` de todas las estaciones y, **por cada una**, consulta sus líneas y sus próximas salidas. Solo después filtra por radio. Con las ~25.000 paradas de la Comunidad sería inviable.
+- El planificador con transbordo recorre todos los intercambiadores y lanza varias consultas por cada uno (N+1).
+
+**Mantenimiento**
+- Hay **dos planificadores** (`EnrutamientoService` con Dijkstra sobre `linea_estacion` y `PlanificadorService` sobre GTFS) y **dos importadores** (`GtfsImportService` y `GtfsStaticImporterService`).
+- `database/schema.sql` **no coincide con la BD real**: le faltan las tablas `gtfs_*` y lleva pegado un error de PowerShell al final. Con `ddl-auto=validate`, levantar el proyecto desde cero no funciona sin el dump.
+- El README habla de MySQL y Java 21. El proyecto usa PostgreSQL y Java 25.
+- Hay un `Dockerfile` y un `.dockerignore` dentro de `src/main/java/...`.
+
+**Seguridad (urgente)**
+- `SecurityConfig` lee `app.swagger.enabled` con valor por defecto `true`, y esa propiedad no está definida. Resultado: **`/api/v1/admin/**` (importar GTFS) es público por defecto**.
+- `app.jwt.secret` tiene un secreto por defecto en `application.properties`. Si no se define `JWT_SECRET`, cualquiera puede firmar tokens.
+- `bypass.dump` está en git con usuarios, emails y hashes de refresh tokens. Hay que sacarlo del repo y servir los datos con un script de importación.
+
+---
+
+## 2. Fuentes de datos por modo (Comunidad de Madrid)
+
+| Modo | Horarios (estático) | Tiempo real | Notas |
+|---|---|---|---|
+| **Cercanías** | GTFS Renfe / CRTM | **GTFS-RT Renfe oficial** (`trip_updates`, `vehicle_positions`, `alerts`) | La mejor fuente. Da minutos reales y retrasos por tren, como Adif. |
+| **Metro** | GTFS CRTM (frecuencias) | Sin API pública oficial conocida | Mostrar "cada X min" o "≈ N min" a partir de las frecuencias y marcarlo como **aproximado**. |
+| **Metro Ligero** | GTFS CRTM | Igual que Metro | |
+| **EMT** | GTFS EMT / CRTM | **API EMT MobilityLabs** (llegadas por parada; requiere registro gratuito) | Es lo de "la parada X, ¿cuánto le queda a la línea Y?". |
+| **Interurbanos** | GTFS CRTM | El CRTM publica posiciones en tiempo real a Google Maps (abril de 2026). **Falta confirmar si hay un feed abierto para terceros.** | Si no lo hay, horario teórico marcado como "programado". Merece la pena escribir al CRTM (contacto `gtfs_crtm@madrid.org`). |
+| Urbanos de otros municipios | GTFS CRTM | Igual que interurbanos | |
+
+**Regla de oro:** cada tiempo que se muestra lleva su **fuente** (`TIEMPO_REAL`, `PROGRAMADO` o `FRECUENCIA`). Es lo que da confianza al usuario.
+
+**Evitar** depender de endpoints no oficiales (los de las webs de Adif o Metro): se rompen sin aviso y pueden incumplir sus condiciones de uso. Si se usan alguna vez, que sea detrás de un adaptador que se pueda apagar.
+
+---
+
+## 3. La base global propuesta
+
+```
+            App (Android/iOS/Web)
+                     │
+        ┌────────────▼────────────┐
+        │   ByPass API (Spring)   │  ← autenticación, comunidad, ranking "ByPass", caché
+        └──┬──────────┬────────┬──┘
+           │          │        │
+   ┌───────▼───┐ ┌────▼─────┐ ┌▼──────────────────────┐
+   │ Postgres  │ │   OTP2   │ │ Adaptadores tiempo real│
+   │ + PostGIS │ │ (rutas)  │ │ Renfe · EMT · CRTM ... │
+   └───────────┘ └──────────┘ └────────────────────────┘
+        ▲            ▲
+        └── GTFS CRTM (todos los modos) + OSM Madrid ── import nocturno
+```
+
+### 3.1 Modelo de datos único multioperador (GTFS-like)
+- Tablas: `agencia`, `parada` (con `parent_station`: estación ≠ andén ≠ poste), `linea`, `viaje`, `horario_parada`, `frecuencia`, `calendario`, `recorrido` (shapes para dibujar la línea en el mapa).
+- **IDs sin truncar** (`VARCHAR(64)` o más), con el operador como columna y no como prefijo.
+- **`codigo_publico`** en cada parada: el número que el usuario ve en el poste (EMT, CRTM). Permite buscar "parada 1234" directamente.
+- **PostGIS** con índice espacial: las paradas cercanas pasan a ser una sola consulta `ST_DWithin`.
+- **Flyway** para las migraciones: `schema.sql` deja de existir como fichero suelto y la BD se puede levantar desde cero.
+
+### 3.2 Servicio de llegadas unificado (el "panel Adif" para todo)
+Una interfaz y un adaptador por operador:
+
+```java
+interface ProveedorLlegadas {
+    boolean soporta(Parada p);
+    List<Llegada> llegadas(Parada p, Instant ahora);
+}
+record Llegada(String linea, String color, String destino, int minutos,
+               LocalTime hora, Fuente fuente, Integer retrasoMin, String anden) {}
+enum Fuente { TIEMPO_REAL, PROGRAMADO, FRECUENCIA }
+```
+
+- `RenfeGtfsRtProveedor`: casa `trip_id` con `stop_time_update` para tener el retraso **por tren y parada**.
+- `EmtMobilityLabsProveedor`: llamada bajo demanda por parada, con caché de 20–30 s (la API tiene límites de uso).
+- `GtfsProgramadoProveedor`: respaldo para cualquier parada; **sí** tiene en cuenta `frequencies` (Metro).
+- El servicio combina los resultados (el tiempo real tiene prioridad sobre el programado del mismo viaje) y los ordena.
+
+Endpoint único: `GET /api/v1/paradas/{id}/llegadas?linea=79` → sirve igual para un andén de Cercanías, una estación de Metro o un poste de la EMT.
+
+### 3.3 Planificador "de aquí a aquí": no reinventarlo
+Planificar bien en Madrid exige caminar desde una dirección, multimodalidad real, varios transbordos, horarios del día, frecuencias y retrasos en vivo. Escribirlo a mano es meses de trabajo.
+
+**Recomendación: [OpenTripPlanner 2](https://www.opentripplanner.org/) en un contenedor aparte**, cargado con:
+- todos los GTFS del CRTM, Renfe y EMT;
+- el extracto OSM de la Comunidad de Madrid (para los tramos a pie y los accesos);
+- el GTFS-RT de Renfe (OTP lo consume directamente).
+
+Spring hace de **BFF**: llama a la API GraphQL de OTP, recibe 3–5 itinerarios y aplica la capa propia de ByPass:
+- penaliza las líneas con incidencias confirmadas por la comunidad;
+- marca la opción "ByPass" cuando evita un problema;
+- traduce cada tramo al formato de la app.
+
+Con esto sobran `EnrutamientoService`, `PlanificadorService`, `alternativa_ruta` e `intercambiador_enlace` (las alternativas escritas a mano).
+
+### 3.4 API mínima para la app
+
+| Endpoint | Para qué |
+|---|---|
+| `GET /buscar?q=` | Autocompletar paradas, líneas y direcciones. |
+| `GET /paradas/cercanas?lat&lon&radio` | Mapa y "qué tengo cerca", con próximas llegadas. |
+| `GET /paradas/{id}/llegadas` | Panel de llegadas en tiempo real. |
+| `GET /lineas/{id}` | Recorrido, paradas, color y avisos activos. |
+| `GET /lineas/{id}/vehiculos` | Trenes y buses en el mapa (donde haya posiciones). |
+| `GET /viajes?desde=lat,lon&hasta=lat,lon&hora=` | Rutas A→B (OTP + capa ByPass). |
+| `GET /avisos` | Alertas oficiales y de la comunidad, filtrables por línea. |
+
+---
+
+## 4. Orden de trabajo recomendado
+
+**Fase 0: sanear (1–2 semanas)**
+1. Cerrar `/admin/**` (solo `ADMIN`) y exigir `JWT_SECRET` sin valor por defecto.
+2. Sacar `bypass.dump` del repo y sustituirlo por un script que descargue e importe los GTFS.
+3. Flyway con el esquema real y borrar el `schema.sql` roto.
+4. Unificar importadores; borrar `EnrutamientoService` y su grafo escrito a mano.
+5. Mover el `Dockerfile` a su sitio y poner Postgres + PostGIS en `docker-compose`.
+
+**Fase 1: datos de toda la Comunidad (2–3 semanas)**
+1. Modelo multioperador (3.1) e importación de **todos** los GTFS del CRTM.
+2. Job nocturno que reimporta los GTFS cuando cambian.
+3. `/paradas/cercanas` y `/buscar` con PostGIS y búsqueda por texto.
+
+**Fase 2: panel de llegadas en tiempo real (2–3 semanas)**
+1. `ProveedorLlegadas` con Renfe GTFS-RT (por tren), EMT MobilityLabs y el respaldo programado con frecuencias.
+2. Caché en memoria (Caffeine) y, si hace falta, Redis.
+3. Confirmar con el CRTM si hay feed abierto de interurbanos y, si lo hay, añadir su adaptador.
+
+**Fase 3: planificador (2–3 semanas)**
+1. OTP2 en `docker-compose` con los GTFS, el OSM y el GTFS-RT de Renfe.
+2. BFF `/viajes` con la capa ByPass (incidencias y reordenación).
+
+**Fase 4: comunidad por línea (después)**
+- Partir de `reporte_incidencia`, `voto_reporte` y `trust_score`, que ya existen.
+- Un canal por línea con WebSocket o SSE: mensajes cortos, caducidad automática, moderación y límites de envío.
+- Los avisos con suficientes votos alimentan el ranking del planificador y los paneles ("⚠️ 14 viajeros reportan retrasos en la L5").
+
+---
+
+## 5. Qué hace a ByPass distinto (para no ser otro Google Maps)
+1. **Todo Madrid en un panel**: Cercanías, Metro, EMT e interurbanos con el mismo formato y la fuente siempre visible.
+2. **Modo ByPass**: si tu ruta de siempre tiene problemas, te avisa *antes* de salir y te da la alternativa.
+3. **La comunidad como sensor**: los reportes verificados mejoran las rutas de todos, sobre todo en Metro, donde no hay tiempo real oficial.
+4. **Rutas guardadas** ("casa → trabajo") con aviso push cuando algo cambia (ya existe una base en `/rutas/estado-habituales`).
