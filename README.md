@@ -440,6 +440,20 @@ Antes de publicar, hay que pasar la checklist de `docs/ANALISIS_Y_PLAN_BASE.md` 
 - límite de peticiones en las rutas públicas.
 
 ---
+## Estado actual de infraestructura y datos (Diciembre 2026)
+
+* **Migración de infraestructura completada:**
+  * **Frontend:** Desplegado en Vercel (`bypass-frontend.vercel.app`), conectado directamente al nuevo backend en Oracle Cloud.
+  * **Backend y Base de Datos:** Migrados desde Render y Neon a una instancia propia en **Oracle Cloud Infrastructure (OCI)** (`bypass-backend`, IP `92.5.233.201`).
+  * **Arquitectura en OCI:** Corre en Docker mediante la red `bypass-net`, con el contenedor `bypass` (Spring Boot, variables de entorno en `~/bypass.env`) y el contenedor `bypass-db` (PostgreSQL `bypass_db` con persistencia en el volumen `bypass_pgdata`).
+  * **Servicios retirados:** Render y Neon ya no forman parte de la arquitectura activa de ByPass (migrados para evitar el límite de 5 GB de Neon y la suspensión de Render).
+* **Catálogo GTFS estático cargado en producción (`bypass_db`):**
+  * **EMT Madrid (`EMT_MADRID` / `BUS_EMT`):** Importado a partir del GTFS oficial (`google_transit_M6.zip` del CRTM). Cuenta con **4.934 paradas**, **239 líneas**, **87.845 trips**, **2.247.094 stop_times**, **87.809 frecuencias**, **5 calendarios**, **36 excepciones** y **476 trazados (`shapes`)**.
+  * **Metro de Madrid (`METRO_MADRID` / `METRO`):** **272 paradas** y **13 líneas**.
+  * **Renfe Cercanías (`RENFE_CERCANIAS` / `CERCANIAS`):** **95 paradas** y **43 líneas**.
+* **Sincronización en tiempo real:**
+  * `GtfsRtSyncService` está activo sincronizando `TripUpdates` y `Alerts` de Renfe Cercanías Madrid.
+  * El catálogo y los horarios de autobuses EMT están operativos en la aplicación.
 
 ## Próximos pasos
 
