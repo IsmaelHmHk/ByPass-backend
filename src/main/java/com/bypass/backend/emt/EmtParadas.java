@@ -52,6 +52,15 @@ public class EmtParadas {
     @Scheduled(initialDelayString = "${app.emt.paradas-retraso-ms:20000}", fixedDelayString = "${app.emt.paradas-cada-ms:86400000}")
     public void sincronizar() {
         if (!cliente.activo()) return;
+        // Si ya está importado el GTFS de EMT, sus paradas ya están (madrid_emt_<poste>) y las
+        // llegadas en vivo se enganchan a ellas: descargarlas otra vez solo duplicaría el mapa
+        // y gastaría memoria.
+        if (hayGtfsDeEmt()) {
+            int borradas = jdbc.update("DELETE FROM estacion WHERE id_estacion LIKE 'EMT!_%' ESCAPE '!'");
+            log.info("EMT: hay GTFS de EMT importado; se usan sus paradas para el tiempo real{}",
+                    borradas > 0 ? " (" + borradas + " paradas duplicadas quitadas)" : "");
+            return;
+        }
         Optional<JsonNode> r = cliente.paradas();
         if (r.isEmpty()) {
             log.warn("EMT: no se pudieron descargar las paradas");
@@ -77,6 +86,13 @@ public class EmtParadas {
                     codigo_parada = EXCLUDED.codigo_parada, nombre_normalizado = EXCLUDED.nombre_normalizado
                 """, filas);
         log.info("EMT: {} paradas actualizadas", ps.size());
+    }
+
+    private boolean hayGtfsDeEmt() {
+        Integer n = jdbc.queryForObject(
+                "SELECT count(*) FROM estacion WHERE operador = ? AND id_estacion NOT LIKE 'EMT!_%' ESCAPE '!'",
+                Integer.class, EmtLlegadas.OPERADOR);
+        return n != null && n > 500;
     }
 
     /** Respuesta de /stops/list/: data[] con node (código), name, lines y geometry. */

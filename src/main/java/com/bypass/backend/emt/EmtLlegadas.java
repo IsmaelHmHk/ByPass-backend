@@ -57,10 +57,15 @@ public class EmtLlegadas implements FuenteLlegadas {
         return cliente.activo() && OPERADOR.equals(operador) && codigo(idParada).isPresent();
     }
 
+    /** Paradas de EMT: las descargadas de su API (EMT_72) o las del GTFS del CRTM (madrid_emt_72). */
+    static boolean esDeEmt(String idParada) {
+        return idParada.startsWith(EmtParadas.PREFIJO) || idParada.startsWith("madrid_emt_");
+    }
+
     @Override
     public PanelLlegadasDTO.ParadaRef paradaSinHorario(String idParada) {
-        if (!cliente.activo() || !idParada.startsWith(EmtParadas.PREFIJO)) return null;
-        String cod = idParada.substring(EmtParadas.PREFIJO.length());
+        if (!cliente.activo() || !esDeEmt(idParada) || codigo(idParada).isEmpty()) return null;
+        String cod = codigo(idParada).get();
         String nombre = paradas.nombre(idParada).orElse("Parada " + cod);
         return new PanelLlegadasDTO.ParadaRef(idParada, nombre, cod, MODO, OPERADOR);
     }

@@ -143,6 +143,9 @@ class EmtTest {
         assertEquals(1, llamadas.get(), "la segunda vez sale de la caché");
         assertNotNull(emt.paradaSinHorario("EMT_72"));
         assertNull(emt.paradaSinHorario("METRO_1"));
+        var gtfs = emt.paradaSinHorario("madrid_emt_72");
+        assertNotNull(gtfs, "también las paradas del GTFS de EMT");
+        assertEquals("72", gtfs.codigo());
     }
 
     @Test
