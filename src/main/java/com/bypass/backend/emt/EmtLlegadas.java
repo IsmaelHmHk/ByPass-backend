@@ -1,17 +1,23 @@
 package com.bypass.backend.emt;
 
+import com.bypass.backend.horario.HorarioService;
+import com.bypass.backend.horario.Red;
 import com.bypass.backend.llegadas.FuenteLlegadas;
 import com.bypass.backend.llegadas.LlegadaDTO;
 import com.bypass.backend.llegadas.PanelLlegadasDTO;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 
 import java.time.Duration;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -36,15 +42,46 @@ public class EmtLlegadas implements FuenteLlegadas {
 
     private final EmtCliente cliente;
     private final EmtParadas paradas;
+    /** Para dar a cada bus el id y el color de su línea en el GTFS de EMT, si está importado. */
+    private final ObjectProvider<HorarioService> horarios;
+    private volatile Red redIndexada;
+    private volatile Map<String, Red.LineaInfo> lineasEmt = Map.of();
     /** Una llamada por parada cada 20 s como mucho, aunque la pidan muchos usuarios a la vez. */
     private final Cache<String, List<Bus>> cache = Caffeine.newBuilder()
             .expireAfterWrite(Duration.ofSeconds(20))
             .maximumSize(2_000)
             .build();
 
-    public EmtLlegadas(EmtCliente cliente, EmtParadas paradas) {
+    @Autowired
+    public EmtLlegadas(EmtCliente cliente, EmtParadas paradas, ObjectProvider<HorarioService> horarios) {
         this.cliente = cliente;
         this.paradas = paradas;
+        this.horarios = horarios;
+    }
+
+    EmtLlegadas(EmtCliente cliente, EmtParadas paradas) {
+        this(cliente, paradas, null);
+    }
+
+    /** Líneas de EMT del horario por código ("27", "N1"). Solo de EMT: el "1" de Metro no es el bus 1. */
+    private Red.LineaInfo lineaDelGtfs(String codigo) {
+        HorarioService h = horarios == null ? null : horarios.getIfAvailable();
+        if (h == null) return null;
+        try {
+            Red red = h.red();
+            if (red != redIndexada) {
+                Map<String, Red.LineaInfo> m = new HashMap<>();
+                for (Red.LineaInfo li : red.linea) {
+                    if (li != null && OPERADOR.equals(li.operador()) && li.codigo() != null)
+                        m.putIfAbsent(li.codigo().trim().toUpperCase(), li);
+                }
+                lineasEmt = m;
+                redIndexada = red;
+            }
+            return lineasEmt.get(codigo.trim().toUpperCase());
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     static Optional<String> codigo(String idParada) {
@@ -84,7 +121,12 @@ public class EmtLlegadas implements FuenteLlegadas {
             int min = b.segundos() >= LEJOS ? 21 : b.segundos() / 60;
             ZonedDateTime llega = ahora.plusSeconds(b.segundos() >= LEJOS ? 21 * 60 : b.segundos());
             String hora = "%02d:%02d".formatted(llega.getHour(), llega.getMinute());
-            salida.add(new LlegadaDTO(idParada, nombre, "EMT_" + b.linea(), b.linea(), COLOR, "#FFFFFF", MODO, OPERADOR,
+            Red.LineaInfo li = lineaDelGtfs(b.linea());
+            salida.add(new LlegadaDTO(idParada, nombre,
+                    li != null ? li.id() : "EMT_" + b.linea(), b.linea(),
+                    li != null && li.color() != null ? li.color() : COLOR,
+                    li != null && li.colorTexto() != null ? li.colorTexto() : "#FFFFFF",
+                    MODO, OPERADOR,
                     b.destino(), min, hora, hora, 0, "TIEMPO_REAL", "EN_HORA", null, "NORMAL",
                     b.idBus() == null ? null : "EMT_BUS_" + b.idBus()));
         }

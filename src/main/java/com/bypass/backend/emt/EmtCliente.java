@@ -52,12 +52,15 @@ public class EmtCliente {
     private volatile Instant caduca = Instant.EPOCH;
 
     @Autowired
-    public EmtCliente(@Value("${app.emt.base-url:https://openapi.emtmadrid.es}") String base,
+    public EmtCliente(@Value("${app.emt.enabled:true}") boolean habilitado,
+                      @Value("${app.emt.base-url:https://openapi.emtmadrid.es}") String base,
                       @Value("${app.emt.client-id:}") String clientId,
                       @Value("${app.emt.pass-key:}") String passKey,
                       @Value("${app.emt.email:}") String email,
                       @Value("${app.emt.password:}") String password) {
-        this(base, clientId, passKey, email, password, Clock.systemUTC());
+        // EMT_ENABLED=false apaga EMT aunque haya credenciales
+        this(base, habilitado ? clientId : "", habilitado ? passKey : "", habilitado ? email : "",
+                habilitado ? password : "", Clock.systemUTC());
     }
 
     EmtCliente(String base, String clientId, String passKey, String email, String password, Clock reloj) {
@@ -134,18 +137,29 @@ public class EmtCliente {
         Instant ahora = reloj.instant();
         if (!forzar && ahora.isBefore(caduca)) return token; // vale el que hay (o null si el login falló hace poco)
         try {
-            HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(base + "/v2/mobilitylabs/user/login/"))
-                    .timeout(Duration.ofSeconds(10))
-                    .GET();
-            if (conApp()) b.header("X-ClientId", clientId).header("passKey", passKey);
-            else b.header("email", email).header("password", password);
-            HttpResponse<String> r = http.send(b.build(), HttpResponse.BodyHandlers.ofString());
-            JsonNode n = json.readTree(r.body());
-            JsonNode d = n.path("data").path(0);
-            String t = d.path("accessToken").asString("");
-            if (!ok(n) || t.isEmpty()) {
-                log.warn("EMT: no se pudo iniciar sesión (HTTP {}, code {}: {})", r.statusCode(),
-                        n.path("code").asString(""), n.path("description").asString(""));
+            JsonNode n = null;
+            int estado = 0;
+            // La v2 es la actual; la v1 sigue funcionando en muchas cuentas: si una falla, la otra
+            for (String version : new String[]{"v2", "v1"}) {
+                HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(base + "/" + version + "/mobilitylabs/user/login/"))
+                        .timeout(Duration.ofSeconds(10))
+                        .GET();
+                if (conApp()) b.header("X-ClientId", clientId).header("passKey", passKey);
+                else b.header("email", email).header("password", password);
+                HttpResponse<String> r = http.send(b.build(), HttpResponse.BodyHandlers.ofString());
+                estado = r.statusCode();
+                try {
+                    n = json.readTree(r.body());
+                } catch (Exception noEsJson) {
+                    n = null;
+                }
+                if (n != null && ok(n) && !n.path("data").path(0).path("accessToken").asString("").isEmpty()) break;
+            }
+            JsonNode d = n == null ? null : n.path("data").path(0);
+            String t = d == null ? "" : d.path("accessToken").asString("");
+            if (n == null || !ok(n) || t.isEmpty()) {
+                log.warn("EMT: no se pudo iniciar sesión (HTTP {}, code {}: {})", estado,
+                        n == null ? "-" : n.path("code").asString(""), n == null ? "" : n.path("description").asString(""));
                 token = null;
                 // No martillear la API con credenciales malas: un minuto de pausa
                 caduca = ahora.plusSeconds(60);
